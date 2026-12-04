@@ -365,6 +365,17 @@ document.querySelectorAll("#tabs button").forEach(btn => {
 });
 
 // ---------- Поиск аккаунта ----------
+function demoHint() {
+  if (!DEMO) return "";
+  const items = DEMO_USERS.map(u => `<code onclick="demoPick('${u.login}')" style="cursor:pointer" title="Нажмите, чтобы подставить в поиск">${esc(u.login)}</code>`).join(", ");
+  return `<div class="hint small" style="margin-top:10px">Сейчас включён <b>демо-режим</b> (токен не задан) — ищутся только тестовые аккаунты: ${items}.<br>
+    Введите один из них или ID вида <code>22222222-2222-2222-2222-222222222222</code>. Чтобы искать реальные аккаунты, укажите OAuth-токен во вкладке «⚙️ Подключение».</div>`;
+}
+function demoPick(login) {
+  $("q").value = login;
+  $("btnSearch").click();
+}
+
 $("btnSearch").addEventListener("click", doSearch);
 $("q").addEventListener("keydown", e => { if (e.key === "Enter") doSearch(); });
 
@@ -397,6 +408,7 @@ async function doSearch() {
 
   if (!found.size) {
     box.innerHTML = `<div class="empty">Аккаунт «${esc(q)}» не найден.<br>Поиск ищет только в вашей организации и личных чатах. Попробуйте другое написание.</div>` +
+      (DEMO ? demoHint() : "") +
       (errors.length ? errBox(errors[0]) : "");
     return;
   }
@@ -437,20 +449,32 @@ $("btnWhere").addEventListener("click", async () => {
       bar.style.width = Math.round(((i + 1) / Math.max(chats.length, 1)) * 100) + "%";
       const chat = chats[i];
       try {
-        const hit = await api("POST", `/api/chats/${encodeURIComponent(chat.id)}/members/search`, { query: currentUser.login || currentUser.display_name || "", limit: 50 });
-        const items = hit.items || [];
-        const mine = items.find(it => (it.user || it).id === currentUser.id);
-        if (mine) { chatsFound.push({ chat, role: mine.role || "member" }); continue; }
-        if (!items.length && chat.members_count !== 2) {
+        // сравниваем по ID пользователя — это самый надёжный признак
+        const matches = it => {
+          const u = it.user || it;
+          return u && (u.id === currentUser.id || (currentUser.login && u.login === currentUser.login));
+        };
+        let member = null;
+
+        // 1) быстрый поиск внутри чата по логину/имени
+        for (const query of [currentUser.login, currentUser.display_name].filter(Boolean)) {
+          const hit = await api("POST", `/api/chats/${encodeURIComponent(chat.id)}/members/search`, { query, limit: 50 });
+          member = (hit.items || []).find(matches) || null;
+          if (member) break;
+        }
+
+        // 2) если не нашли — читаем полный список участников (поиск может искать только по имени)
+        if (!member) {
           let members = [], mkey = null;
           do {
             const mp = await api("GET", `/api/chats/${encodeURIComponent(chat.id)}/members?limit=100` + (mkey ? "&iteration_key=" + encodeURIComponent(mkey) : ""));
             members = members.concat(mp.items || []);
             mkey = mp.iteration_key || null;
-          } while (mkey && members.length < 1000);
-          const m2 = members.find(it => (it.user || it).id === currentUser.id);
-          if (m2) chatsFound.push({ chat, role: m2.role || "member" });
+          } while (mkey && members.length < 2000);
+          member = members.find(matches) || null;
         }
+
+        if (member) chatsFound.push({ chat, role: member.role || "member" });
       } catch (e) { /* чат недоступен — пропускаем */ }
     }
 
