@@ -1,0 +1,11 @@
+{
+  "id": "happy-wheels-first-person",
+  "name": "First Person 3D",
+  "version": "1.0.0",
+  "author": "arena",
+  "description": "Вид от первого лица: камера в голове райдера, уровень строится в 3D из тел Box2D.",
+  "enabled": true,
+  "priority": 120,
+  "hwmod": "1",
+  "web": ["main.js"]
+}

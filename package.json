@@ -1,0 +1,34 @@
+{
+  "name": "happy-wheels-first-person-mod",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "First-person 3D view mod for Happy Wheels (JHWML / window.HWMod)",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node tools/build.mjs",
+    "test": "node tests/sanity.mjs && node tests/scene.mjs && node tests/live.mjs && node tests/toggle.mjs && node tests/dom.mjs",
+    "pack": "node tools/pack.mjs",
+    "release": "npm run build && npm run pack && node tests/sanity.mjs && node tests/scene.mjs",
+    "build:demo": "esbuild src/demo-main.js --bundle --format=iife --outfile=dist/demo.bundle.js"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "jsdom": "^31.0.1"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "happy-wheels",
+    "mod",
+    "first-person",
+    "3d",
+    "three.js",
+    "jhwml"
+  ]
+}

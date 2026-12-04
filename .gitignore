@@ -1,0 +1,7 @@
+node_modules/
+# build outputs: regenerate with `npm run build` / `npm run pack`
+mods/happy-wheels-first-person/web/main.js
+dist/
+!release/
+*.log
+.DS_Store

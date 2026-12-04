@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Happy Wheels — First Person 3D (демо мода)</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><text y='27' font-size='27'>🚲</text></svg>">
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#0b0906;color:#f6ecd6;
+    font-family:"Trebuchet MS",Tahoma,Verdana,sans-serif}
+  #fpm-canvas{display:block;width:100vw;height:100vh}
+</style>
+</head>
+<body>
+<div id="fpm-boot" style="position:fixed;inset:0;display:grid;place-items:center;z-index:2147483600;
+     background:#0b0906;font-family:'Trebuchet MS',Tahoma,sans-serif;color:#f6ecd6">
+  <div style="text-align:center;max-width:460px;padding:20px">
+    <div style="font-size:12px;letter-spacing:.3em;color:#ffd24a;margin-bottom:8px">HAPPY WHEELS · МОД</div>
+    <div style="font-size:30px;line-height:1.1">First Person <span style="color:#ff5a43">3D</span></div>
+    <div id="fpm-boot-msg" style="margin-top:14px;font-size:13px;opacity:.7">Собираю уровень…</div>
+  </div>
+</div>
+<script>
+  // If the module never boots (blocked, old browser, JS error), say so instead of a black screen.
+  (function () {
+    var m = document.getElementById('fpm-boot-msg');
+    window.addEventListener('error', function (e) {
+      if (!m) return;
+      m.style.opacity = 1;
+      m.style.color = '#ff8a75';
+      m.textContent = 'Ошибка: ' + (e.message || 'не удалось запустить демо') + '. Открой консоль браузера.';
+    });
+    setTimeout(function () {
+      if (document.getElementById('fpm-boot') && m && !m.textContent.includes('Ошибка')) {
+        m.textContent = 'Долго… возможно, в браузере нет WebGL или отключены модули.';
+      }
+    }, 8000);
+  })();
+</script>
+<script type="module" src="../src/demo-main.js"></script>
+</body>
+</html>
