@@ -1,0 +1,17 @@
+# Logs & runtime diagnostic dumps
+*.log
+diagnostic_dump.txt
+Mods/FPSChess4P/diagnostic_dump.txt
+Mods/FPSChess4P/user_config.lua
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.vscode/
+.idea/
+
+# Build / package artifacts
+dist/
+*.zip
