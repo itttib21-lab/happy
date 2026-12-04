@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="Венец Империй — оригинальная open-source пошаговая стратегия о государствах, провинциях и войнах. Работает на любом ПК в браузере, без установки.">
+<link rel="icon" href="data:,">
+<title>Венец Империй — пошаговая стратегия</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div id="tb-brand" title="Венец Империй">👑 <span>Венец Империй</span></div>
+    <div id="tb-country" title="Ваша страна">
+      <span id="tb-dot" class="dot"></span><b id="tb-cname">—</b><span id="tb-leader" class="sub"></span>
+    </div>
+    <div class="tb-stats">
+      <div class="tb-stat" title="Казна и чистый доход за ход">💰 <b id="tb-gold">0</b><span id="tb-income" class="sub"></span></div>
+      <div class="tb-stat" title="Все ваши армии">🪖 <b id="tb-troops">0</b></div>
+      <div class="tb-stat" title="Очки исследований и текущая технология">🔬 <b id="tb-res">0</b><span id="tb-tech" class="sub"></span></div>
+      <div class="tb-stat" title="Год и номер хода">📅 <b id="tb-year">—</b></div>
+      <div class="tb-stat" title="Провинции под вашей властью">🗺️ <b id="tb-prov">0</b></div>
+    </div>
+    <div class="spacer"></div>
+    <label id="tax-label" title="Ставка налогов: выше доход — выше недовольство">
+      Налоги <b id="tb-tax">50%</b>
+      <input type="range" id="tax-range" min="20" max="80" step="5" value="50">
+    </label>
+    <button id="btn-menu" class="btn">☰ Меню</button>
+    <button id="btn-endturn" class="btn primary">Конец хода ⏭</button>
+  </header>
+  <div id="main">
+    <aside id="sidebar">
+      <nav id="tabs">
+        <button class="tab active" data-tab="province">Провинция</button>
+        <button class="tab" data-tab="countries">Государства</button>
+        <button class="tab" data-tab="tech">Технологии</button>
+        <button class="tab" data-tab="log">Отчёт</button>
+      </nav>
+      <div id="panel"></div>
+    </aside>
+    <div id="mapwrap">
+      <canvas id="map"></canvas>
+      <div id="tooltip" class="hidden"></div>
+      <div id="hint">ЛКМ — выбрать · перетаскивание — панорама · колесо — зум · клавиша <b>E</b> — конец хода</div>
+    </div>
+  </div>
+</div>
+<div id="toast" class="hidden"></div>
+<div id="overlay" class="hidden"><div id="modal"></div></div>
+<input type="file" id="file-import" accept=".json,application/json" class="hidden">
+<script src="js/core.js"></script>
+<script src="js/map.js"></script>
+<script src="js/logic.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>
