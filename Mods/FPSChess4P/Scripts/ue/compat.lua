@@ -133,15 +133,17 @@ function Compat.set_prop(obj, prop_name, value)
     return ok
 end
 
---- Safe UFunction / method call (supports Blueprint names containing spaces).
+--- Safe UFunction / method call (supports Blueprint names with spaces and UE4SS LuaType::UFunction userdata).
 function Compat.call(obj, method_name, ...)
-    if not Compat.is_valid(obj) then return false, nil end
+    if not Compat.is_valid(obj) then return false, "invalid_object" end
     local args = table.pack(...)
     local ok, r1, r2, r3 = pcall(function()
         local fn = obj[method_name]
-        if type(fn) ~= "function" then
+        if fn == nil then
             error("missing method: " .. tostring(method_name))
         end
+        -- Note: in RE-UE4SS (v3 & v4), Unreal UFunctions are userdata with __call,
+        -- NOT type(fn) == "function". Call directly inside pcall so both work.
         return fn(obj, table.unpack(args, 1, args.n))
     end)
     if not ok then
@@ -156,7 +158,7 @@ function Compat.to_string(val)
     if type(val) == "string" then return val end
     if type(val) == "number" or type(val) == "boolean" then return tostring(val) end
     local ok, s = pcall(function()
-        if type(val.ToString) == "function" then
+        if val.ToString ~= nil then
             return val:ToString()
         end
         return tostring(val)
@@ -167,7 +169,7 @@ end
 --- Create an FText if UE4SS constructor is available, otherwise return plain string.
 function Compat.make_ftext(str)
     str = tostring(str or "")
-    if type(FText) == "function" then
+    if FText ~= nil then
         local ok, ft = pcall(FText, str)
         if ok and ft ~= nil then
             return ft
@@ -178,17 +180,20 @@ end
 
 --- Look up an existing FName without polluting UE4's FName table on UE4SS v4.0+.
 function Compat.find_fname(str)
-    if type(FName) ~= "function" then
+    if FName == nil then
         return str
     end
-    if type(EFindName) == "table" and EFindName.FNAME_Find ~= nil then
-        local ok, fn = pcall(FName, str, EFindName.FNAME_Find)
-        if ok and fn ~= nil then
-            local ok_idx, idx = pcall(function() return fn:GetComparisonIndex() end)
-            if not ok_idx or (idx and idx ~= 0) then
-                return fn
+    if EFindName ~= nil then
+        local ok_ef, find_flag = pcall(function() return EFindName.FNAME_Find end)
+        if ok_ef and find_flag ~= nil then
+            local ok, fn = pcall(FName, str, find_flag)
+            if ok and fn ~= nil then
+                local ok_idx, idx = pcall(function() return fn:GetComparisonIndex() end)
+                if not ok_idx or (idx and idx ~= 0) then
+                    return fn
+                end
+                return nil
             end
-            return nil
         end
     end
     local ok, fn = pcall(FName, str)
@@ -197,7 +202,7 @@ end
 
 --- Create or find an FName.
 function Compat.make_fname(str)
-    if type(FName) == "function" then
+    if FName ~= nil then
         local ok, fn = pcall(FName, str)
         if ok and fn ~= nil then return fn end
     end
@@ -208,7 +213,7 @@ end
 function Compat.unwrap(param)
     if param == nil then return nil end
     if type(param) == "table" or type(param) == "userdata" then
-        local ok, has_get = pcall(function() return type(param.get) == "function" end)
+        local ok, has_get = pcall(function() return param.get ~= nil end)
         if ok and has_get then
             local ok2, v = pcall(function() return param:get() end)
             if ok2 then return v end
@@ -231,7 +236,7 @@ function Compat.tarray_to_list(arr)
     local out = {}
     if arr == nil then return out end
     local ok_fe = pcall(function()
-        if type(arr.ForEach) == "function" then
+        if arr.ForEach ~= nil then
             arr:ForEach(function(_, elem)
                 out[#out + 1] = Compat.unwrap(elem)
             end)
@@ -252,7 +257,7 @@ end
 function Compat.tarray_len(arr)
     if arr == nil then return 0 end
     local ok, n = pcall(function()
-        if type(arr.GetArrayNum) == "function" then
+        if arr.GetArrayNum ~= nil then
             return arr:GetArrayNum()
         end
         return #arr

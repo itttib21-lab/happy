@@ -888,6 +888,130 @@ function M.run(T)
         _G.StaticConstructObject = nil
         clear_ue4ss_globals()
     end)
+
+    T.test("UE: Compat.call invokes RE-UE4SS UFunction-like callable objects (type ~= 'function')", function()
+        local Compat = require("ue.compat")
+        -- Simulate RE-UE4SS LuaType::UFunction userdata whose type() is NOT "function" (uses __call metamethod)
+        local function make_ufunc(impl)
+            return setmetatable({}, {
+                __metatable = "locked",
+                __call = function(_self, obj, ...)
+                    return impl(obj, ...)
+                end,
+            })
+        end
+
+        local fake_actor = {
+            _x = 42,
+            IsValid = function() return true end,
+            K2_GetActorLocation = make_ufunc(function(self)
+                return { X = self._x, Y = 10, Z = 5 }
+            end),
+            K2_SetActorLocation = make_ufunc(function(self, v)
+                self._x = v.X
+                return true
+            end),
+        }
+        T.assert_true(type(fake_actor.K2_GetActorLocation) ~= "function", "sanity: not raw lua function")
+
+        local loc = Compat.get_actor_location(fake_actor)
+        T.assert_true(loc ~= nil and loc.X == 42, "get_actor_location invoked __call UFunction")
+        T.assert_true(Compat.set_actor_location(fake_actor, { X = 99, Y = 0, Z = 0 }, true))
+        T.assert_eq(fake_actor._x, 99, "set_actor_location mutated actor through __call UFunction")
+
+        local ok_missing = Compat.call(fake_actor, "NonExistentMethod")
+        T.assert_false(ok_missing, "missing method returns false cleanly")
+    end)
+
+    T.test("UE: UMG overlay falls back to host CanvasPanel on Main Menu when UMG_ChatMessage_C is unloaded", function()
+        local env = setup_mock_ue4ss()
+        local function ufunc(impl)
+            return setmetatable({}, { __call = function(_, obj, ...) return impl(obj, ...) end })
+        end
+
+        local pc = env.make_actor("PlayerController", "/Script/Engine")
+        pc.IsLocalController = ufunc(function() return true end)
+
+        -- Existing main menu TextBlock providing a live game font
+        local sample_font = { FontObject = { IsValid = function() return true end }, Size = 20 }
+        local sample_tb = env.make_actor("TextBlock", "/Script/UMG")
+        sample_tb.Font = sample_font
+
+        -- Active main-menu UserWidget in viewport with CanvasPanel root (UMG_ChatMessage_C NOT loaded!)
+        local children = {}
+        local host_canvas = {
+            IsValid = function() return true end,
+            GetClass = function()
+                return {
+                    IsValid = function() return true end,
+                    GetFName = function() return { ToString = function() return "CanvasPanel" end } end,
+                }
+            end,
+            AddChildToCanvas = ufunc(function(_self, child)
+                children[#children + 1] = child
+                return {
+                    IsValid = function() return true end,
+                    SetAutoSize = ufunc(function() end),
+                    SetPosition = ufunc(function() end),
+                    SetSize = ufunc(function() end),
+                    SetZOrder = ufunc(function() end),
+                }
+            end),
+        }
+        local host_widget = env.make_actor("UserWidget", "/Script/UMG")
+        host_widget.IsInViewport = ufunc(function() return true end)
+        host_widget.WidgetTree = { IsValid = function() return true end, RootWidget = host_canvas }
+
+        local border_cls = { IsValid = function() return true end, _kind = "Border" }
+        local text_cls = { IsValid = function() return true end, _kind = "TextBlock" }
+        env.static_objs["/Script/UMG.Border"] = border_cls
+        env.static_objs["/Script/UMG.TextBlock"] = text_cls
+        env.static_objs["/Script/UMG.Default__WidgetLayoutLibrary"] = {
+            IsValid = function() return true end,
+            GetViewportSize = ufunc(function() return { X = 1920, Y = 1080 } end),
+            GetViewportScale = ufunc(function() return 1.0 end),
+        }
+        _G.StaticConstructObject = function(cls)
+            local obj = {
+                _kind = cls._kind,
+                _vis = 3,
+                _text = "",
+                _font_copied = false,
+                IsValid = function() return true end,
+                SetVisibility = ufunc(function(self, v) self._vis = v end),
+                SetBrushColor = ufunc(function() end),
+                SetColorAndOpacity = ufunc(function() end),
+                SetFont = ufunc(function(self, f) self.Font = f; self._font_copied = true end),
+                SetText = ufunc(function(self, ft)
+                    self._text = type(ft) == "table" and tostring(ft.text or "") or tostring(ft)
+                end),
+            }
+            return obj
+        end
+        _G.FText = setmetatable({}, { __call = function(_, s) return { text = tostring(s) } end })
+
+        local cfg = deep_copy(require("config"))
+        cfg.debug_log = false
+        local Controller = require("controller")
+        local ctrl = Controller.new(cfg)
+        ctrl:boot()
+        env.flush_delays()
+
+        T.assert_true(ctrl.hud.umg.available == true, "host_canvas strategy succeeded")
+        T.assert_eq(ctrl.hud.umg.boxes.badge.strategy, "host_canvas")
+        T.assert_true(ctrl.hud.umg.boxes.badge.label._font_copied, "copied game font from live TextBlock")
+        T.assert_true(ctrl.hud.umg.boxes.badge.label._text:find("FPSChess4P", 1, true) ~= nil, "badge text rendered")
+
+        ctrl.hud:toggle_menu()
+        ctrl.hud:sync_umg(ctrl, true)
+        T.assert_true(ctrl.hud.umg.boxes.menu ~= nil and ctrl.hud.umg.boxes.menu.label._text:find("FPS CHESS 4P MOD", 1, true) ~= nil)
+
+        ctrl:shutdown()
+        T.assert_eq(ctrl.hud.umg.boxes.badge.bg._vis, 1)
+        T.assert_eq(ctrl.hud.umg.boxes.badge.label._vis, 1)
+        _G.StaticConstructObject = nil
+        clear_ue4ss_globals()
+    end)
 end
 
 return M

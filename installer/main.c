@@ -840,6 +840,30 @@ static void run_install_task(const install_options_t *opts, task_ctx_t *ctx, tas
     ctx_log(ctx, "[OK] Распаковано %zu файлов (%s) из источника: %s",
             mstats.files_extracted, bytes_u8, source_label);
     ctx_log(ctx, "[OK] Папка мода: %s", target_u8);
+
+    /* Sanity check: verify proxy DLL is still present (Defender/AV occasionally quarantines dwmapi.dll) */
+    bool missing_proxy = false;
+    if (st.ue4ss_layout != FC_UE4SS_NONE) {
+        wchar_t dwmapi_path[FC_WPATH_MAX];
+        wchar_t xinput_path[FC_WPATH_MAX];
+        _snwprintf(dwmapi_path, FC_WPATH_MAX, L"%ls\\dwmapi.dll", st.win64_dir);
+        _snwprintf(xinput_path, FC_WPATH_MAX, L"%ls\\xinput1_3.dll", st.win64_dir);
+        bool has_dwm = fc_wfile_exists(dwmapi_path);
+        bool has_xin = fc_wfile_exists(xinput_path);
+        if (!has_dwm && !has_xin) {
+            missing_proxy = true;
+            ctx_log(ctx, "[!] ВНИМАНИЕ: В папке Win64 отсутствует dwmapi.dll (и xinput1_3.dll)!");
+            ctx_log(ctx, "    Без proxy DLL загрузчик RE-UE4SS не запустится. Проверьте карантин Windows Defender / антивируса.");
+        } else {
+            ctx_log(ctx, "[OK] Proxy DLL на месте: %s", has_dwm ? "dwmapi.dll" : "xinput1_3.dll");
+        }
+        char win64_u8[FC_MAX_PATH_UTF8];
+        fc_wide_to_utf8(st.win64_dir, win64_u8, sizeof(win64_u8));
+        ctx_log(ctx, "[i] Лог UE4SS после запуска: %s%s\\UE4SS.log",
+                win64_u8, st.ue4ss_layout == FC_UE4SS_V4_SUBDIR ? "\\ue4ss" : "");
+        ctx_log(ctx, "[i] Лог мода после запуска:  %s\\boot.log", target_u8);
+    }
+
     ctx_log(ctx, "");
     ctx_log(ctx, "Управление в игре:");
     ctx_log(ctx, "  Insert / F8 — меню настроек мода (FFA / 2v2, бои, слоты, боты)");
@@ -855,8 +879,12 @@ static void run_install_task(const install_options_t *opts, task_ctx_t *ctx, tas
     wcsncpy(res->installed_mod_dir, st.target_mod_dir, FC_WPATH_MAX - 1);
     if (st.ue4ss_layout == FC_UE4SS_NONE) {
         wcscpy(res->summary, L"Мод FPSChess4P установлен, но RE-UE4SS не обнаружен — установите его отдельно или повторите с включённой галочкой RE-UE4SS.");
+    } else if (missing_proxy) {
+        wcscpy(res->summary, L"Мод установлен, но в Win64 нет dwmapi.dll (возможно, удалён антивирусом). Добавьте папку игры в исключения и повторите установку с переустановкой RE-UE4SS.");
     } else if (res->used_offline_fallback) {
-        wcscpy(res->summary, L"Мод FPSChess4P v1.0.0 установлен из встроенного резерва (GitHub был недоступен или ветка ещё не опубликована). Можно запускать игру!");
+        _snwprintf(res->summary, 512,
+                   L"Мод FPSChess4P v%ls установлен из встроенного резерва (GitHub был недоступен). Можно запускать игру!",
+                   MOD_VERSION_WSTR);
     } else {
         wcscpy(res->summary, L"Мод FPSChess4P успешно установлен! Нажмите «Запустить игру» и откройте меню по Insert или F8.");
     }
