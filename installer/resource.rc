@@ -22,23 +22,23 @@ BEGIN
         BEGIN
             VALUE "CompanyName",      "FPSChess4P Community"
             VALUE "FileDescription",  "Установщик мода FPSChess4P (4 игрока) для FPS Chess"
-            VALUE "FileVersion",      "1.0.3.0"
+            VALUE "FileVersion",      "1.1.0.0"
             VALUE "InternalName",     "FPSChess4P-Setup"
             VALUE "LegalCopyright",   "MIT License"
             VALUE "OriginalFilename", "FPSChess4P-Setup.exe"
             VALUE "ProductName",      "FPSChess4P Setup"
-            VALUE "ProductVersion",   "1.0.3"
+            VALUE "ProductVersion",   "1.1.0"
         END
         BLOCK "040904b0"
         BEGIN
             VALUE "CompanyName",      "FPSChess4P Community"
             VALUE "FileDescription",  "FPSChess4P 4-Player Mod Installer for FPS Chess"
-            VALUE "FileVersion",      "1.0.3.0"
+            VALUE "FileVersion",      "1.1.0.0"
             VALUE "InternalName",     "FPSChess4P-Setup"
             VALUE "LegalCopyright",   "MIT License"
             VALUE "OriginalFilename", "FPSChess4P-Setup.exe"
             VALUE "ProductName",      "FPSChess4P Setup"
-            VALUE "ProductVersion",   "1.0.3"
+            VALUE "ProductVersion",   "1.1.0"
         END
     END
     BLOCK "VarFileInfo"

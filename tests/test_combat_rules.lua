@@ -152,6 +152,41 @@ function M.run(T)
             T.assert_eq(res.outcome, pair.expect, "tie_rule=" .. pair.rule)
         end
     end)
+
+    T.test("3-player ffa_3p: 1v1 duel has 1 spectator, king attack launches 3-way Royal Rumble with 120-deg spawns", function()
+        local g = ChessRules.new({ game_mode = "ffa_3p", empty = true })
+        g:add_piece("king", 1, 6, 0)
+        g:add_piece("king", 2, 0, 6)
+        g:add_piece("king", 3, 7, 13)
+        g:add_piece("rook", 1, 5, 5)
+        g:add_piece("rook", 2, 5, 8)
+        g:add_piece("knight", 3, 6, 9)
+
+        -- Normal capture in hybrid_king -> 1v1 duel + 1 active spectator (Seat 3 only, NOT inactive Seat 4!)
+        local mv_norm = g:find_legal_move(1, 5, 5, 5, 8)
+        local enc_duel = CombatRules.create_encounter(g, mv_norm, { combat_mode = "hybrid_king" })
+        T.assert_eq(enc_duel.kind, "duel_1v1")
+        T.assert_eq(#enc_duel.combatants, 2)
+        T.assert_eq(#enc_duel.spectators, 1, "only Seat 3 spectates in 3P mode")
+        T.assert_eq(enc_duel.spectators[1], 3)
+
+        -- King attack in hybrid_king -> 3-player Royal Rumble (0 spectators)
+        g:add_piece("rook", 1, 0, 4)
+        local mv_king = g:find_legal_move(1, 0, 4, 0, 6)
+        local enc_rr = CombatRules.create_encounter(g, mv_king, { combat_mode = "hybrid_king" })
+        T.assert_eq(enc_rr.kind, "royal_rumble")
+        T.assert_eq(#enc_rr.combatants, 3, "3 living champions enter 3P Royal Rumble")
+        T.assert_eq(#enc_rr.spectators, 0, "no spectators when all 3 players fight")
+
+        -- team_2v2 falls back cleanly to duel_1v1 in ffa_3p
+        T.assert_eq(CombatRules.resolve_encounter_kind(g, mv_norm, "team_2v2"), "duel_1v1")
+
+        -- Equilateral 120-deg triangle spawn layout for 3-way rumble
+        local layout = CombatRules.get_spawn_layout("royal_rumble", 3)
+        T.assert_eq(layout[1].yaw_offset, 0)
+        T.assert_eq(layout[2].yaw_offset, 120)
+        T.assert_eq(layout[3].yaw_offset, 240)
+    end)
 end
 
 return M

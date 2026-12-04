@@ -509,9 +509,12 @@ function UmgOverlay:sync(hud_overlay, state, force)
     local badge_text
     local badge_w, badge_h
     if game and self.cfg.enabled_by_default then
-        local mode_badge = (game.opts.game_mode == "teams_2v2") and S.mode_2v2 or S.mode_ffa
+        local active_n = game.get_active_seat_count and game:get_active_seat_count() or Constants.active_seat_count(game.opts.game_mode)
+        local mode_badge = (game.opts.game_mode == "teams_2v2") and S.mode_2v2
+            or (game.opts.game_mode == "ffa_3p") and S.mode_3p
+            or S.mode_ffa
         local parts = {}
-        for s = 1, 4 do
+        for s = 1, active_n do
             local st = game.seats[s]
             local sinfo = Constants.SEATS[s]
             local sname = (lang == "ru") and sinfo.name_ru or sinfo.name_en
@@ -531,14 +534,15 @@ function UmgOverlay:sync(hud_overlay, state, force)
         end
         if combat and combat:is_in_combat() then
             local enc = combat.active_encounter
+            local rumble_lbl = (#enc.combatants == 3 or game.opts.game_mode == "ffa_3p") and S.combat_rumble_3p or S.combat_rumble
             local clabel = (enc.kind == "team_2v2") and S.combat_2v2
-                or (enc.kind == "royal_rumble") and S.combat_rumble
+                or (enc.kind == "royal_rumble") and rumble_lbl
                 or S.combat_duel
             lines[#lines + 1] = string.format("[!] %s  |  [TAB] Cam: %s  |  %s",
                 clabel, tostring(hud_overlay.spectator_label), S.f7_hint)
         elseif game.game_over then
             local CombatBridge = require("ue.combat_bridge")
-            lines[#lines + 1] = "WIN: " .. CombatBridge.format_winner_banner(game, lang) .. "  |  [F9] New 4P Match"
+            lines[#lines + 1] = "WIN: " .. CombatBridge.format_winner_banner(game, lang) .. "  |  [F9] New Match"
         elseif session_mgr and session_mgr:is_hotseat_mode() then
             local sinfo = Constants.SEATS[game.turn]
             lines[#lines + 1] = S.hotseat_hint .. ((lang == "ru") and sinfo.name_ru or sinfo.name_en)

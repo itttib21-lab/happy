@@ -124,7 +124,8 @@ function CombatRules.create_encounter(game, move, cfg)
         end
     end
 
-    for s = 1, 4 do
+    local active_n = game.get_active_seat_count and game:get_active_seat_count() or Constants.active_seat_count(game.opts.game_mode)
+    for s = 1, active_n do
         if not self.by_seat[s] then
             self.spectators[#self.spectators + 1] = s
         end
@@ -162,7 +163,13 @@ function CombatRules.get_spawn_layout(kind, count)
             [3] = { lateral =  1, forward = -1, yaw_offset = 0 },
             [4] = { lateral =  1, forward =  1, yaw_offset = 180 },
         }
-    else -- royal_rumble (3 or 4 players arranged in quadrants around center)
+    elseif count == 3 then -- 3-player royal_rumble: balanced 120-deg triangle around arena center
+        return {
+            [1] = { lateral =  0.0,    forward = -1.0, yaw_offset = 0 },
+            [2] = { lateral =  0.866,  forward =  0.5, yaw_offset = 120 },
+            [3] = { lateral = -0.866,  forward =  0.5, yaw_offset = 240 },
+        }
+    else -- 4-player royal_rumble arranged in quadrants around center
         return {
             [1] = { lateral =  0, forward = -1, yaw_offset = 0 },
             [2] = { lateral =  0, forward =  1, yaw_offset = 180 },

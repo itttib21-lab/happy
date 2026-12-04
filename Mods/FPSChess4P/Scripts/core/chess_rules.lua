@@ -50,11 +50,14 @@ function ChessRules.new(opts)
     self.ply = 0
     self.en_passant = {}    -- list of { x, y, pawn_id, owner_seat, created_by_seat }
     self.seats = {}
+    local active_n = Constants.active_seat_count(self.opts.game_mode)
     for s = 1, 4 do
+        local is_active = (s <= active_n)
         self.seats[s] = {
             id = s,
-            alive = true,
-            eliminated_reason = nil,
+            active = is_active,
+            alive = is_active,
+            eliminated_reason = is_active and nil or "inactive",
             eliminated_order = 0,
             score = 0,
             captures = 0,
@@ -132,7 +135,18 @@ function ChessRules:get_piece_by_id(id)
     return self.pieces[id]
 end
 
---- Place 4 standard 16-piece armies (64 pieces total) with 90-deg CW rotational symmetry.
+--- Return number of participating seats (3 in `ffa_3p`, 4 in `ffa` / `teams_2v2`).
+function ChessRules:get_active_seat_count()
+    return Constants.active_seat_count(self.opts.game_mode)
+end
+
+--- Return true when `seat_id` is an active seat in this match format.
+function ChessRules:is_seat_active(seat_id)
+    local st = self.seats[seat_id]
+    return st ~= nil and st.active ~= false
+end
+
+--- Place standard 16-piece armies (64 pieces for 4P, 48 pieces for 3P) with 90-deg CW rotational symmetry.
 function ChessRules:setup_standard_position()
     self.grid = {}
     self.pieces = {}
@@ -148,21 +162,26 @@ function ChessRules:setup_standard_position()
     self.elimination_counter = 0
     self.history = {}
 
+    local active_n = self:get_active_seat_count()
     for s = 1, 4 do
-        self.seats[s].alive = true
-        self.seats[s].eliminated_reason = nil
+        local is_active = (s <= active_n)
+        self.seats[s].active = is_active
+        self.seats[s].alive = is_active
+        self.seats[s].eliminated_reason = is_active and nil or "inactive"
         self.seats[s].eliminated_order = 0
         self.seats[s].score = 0
         self.seats[s].captures = 0
         self.seats[s].duels_won = 0
         self.seats[s].duels_lost = 0
 
-        for file_idx = 0, 7 do
-            local bx, by = Geometry.seat_local_to_global(s, file_idx, 0)
-            self:add_piece(BACK_RANK[file_idx + 1], s, bx, by)
+        if is_active then
+            for file_idx = 0, 7 do
+                local bx, by = Geometry.seat_local_to_global(s, file_idx, 0)
+                self:add_piece(BACK_RANK[file_idx + 1], s, bx, by)
 
-            local px, py = Geometry.seat_local_to_global(s, file_idx, 1)
-            self:add_piece("pawn", s, px, py)
+                local px, py = Geometry.seat_local_to_global(s, file_idx, 1)
+                self:add_piece("pawn", s, px, py)
+            end
         end
     end
 end
@@ -793,10 +812,11 @@ function ChessRules:check_victory()
             return true
         end
 
-        -- Points tie-breaker (or mutual elimination / ply cap)
+        -- Points tie-breaker (or mutual elimination / ply cap) — only across participating seats
         local best_score = -math.huge
         local winners = {}
-        for s = 1, 4 do
+        local active_n = self:get_active_seat_count()
+        for s = 1, active_n do
             local sc = self.seats[s].score
             if sc > best_score then
                 best_score = sc
@@ -1218,15 +1238,20 @@ function ChessRules.deserialize(data, base_opts)
     g.end_reason = (hdr[8] ~= "-") and hdr[8] or nil
 
     local seat_parts = split(sections[2], ";")
+    local active_n = Constants.active_seat_count(g.opts.game_mode)
     for s = 1, 4 do
+        local is_active = (s <= active_n)
+        g.seats[s].active = is_active
         if seat_parts[s] then
             local sp = split(seat_parts[s], ":")
-            g.seats[s].alive = (sp[1] == "1")
+            g.seats[s].alive = is_active and (sp[1] == "1") or false
             g.seats[s].score = tonumber(sp[2]) or 0
             g.seats[s].captures = tonumber(sp[3]) or 0
             g.seats[s].duels_won = tonumber(sp[4]) or 0
             g.seats[s].duels_lost = tonumber(sp[5]) or 0
-            g.seats[s].eliminated_reason = (sp[6] and sp[6] ~= "-") and sp[6] or nil
+            g.seats[s].eliminated_reason = is_active
+                and ((sp[6] and sp[6] ~= "-") and sp[6] or nil)
+                or "inactive"
         end
     end
 

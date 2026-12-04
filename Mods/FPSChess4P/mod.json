@@ -1,10 +1,10 @@
 {
   "name": "FPSChess4P",
-  "displayName": "FPS Chess — 4-Player Mode (FFA & 2v2)",
-  "version": "1.0.2",
+  "displayName": "FPS Chess — 3P & 4P Mode (FFA & 2v2)",
+  "version": "1.1.0",
   "author": "FPSChess4P Contributors",
   "license": "MIT",
-  "description": "Adds a 4-player mode (Free-for-All and 2v2 Teams) on a 14x14 cross board (160 squares) with 1v1 duels (2 spectators), 2v2 team skirmishes, and 4-player Royal Rumble king battles, plus Online/LAN 4-slot expansion, local hot-seat, and AI bots.",
+  "description": "Adds 3-player FFA (48 pieces, 1v1v1 Royal Rumble) and 4-player modes (Free-for-All and 2v2 Teams, 64 pieces) on a 14x14 cross board (160 squares) with 1v1 duels (spectators), 2v2 team skirmishes, and Royal Rumble king battles, plus Online/LAN 3-4 slot expansion, local hot-seat, and AI bots.",
   "game": {
     "name": "FPS Chess",
     "steamAppId": 2021910,

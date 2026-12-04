@@ -83,6 +83,32 @@ function M.run(T)
         end
         T.assert_true(g.game_over, "2v2 bot game completed")
     end)
+
+    T.test("full 3-bot ffa_3p game simulation never gives turn to Seat 4 and finishes cleanly", function()
+        local rng = make_lcg(31337)
+        local g = ChessRules.new({
+            game_mode = "ffa_3p",
+            max_plies = 160,
+            elimination_policy = "dead_blockers",
+        })
+        while not g.game_over do
+            local seat = g.turn
+            T.assert_true(seat >= 1 and seat <= 3, "turn must stay within seats 1..3 in ffa_3p")
+            local mv = BotAI.choose_move(g, seat, "casual", rng)
+            T.assert_true(mv ~= nil, "3P bot has legal move")
+            if mv.is_capture then
+                local enc = CombatRules.create_encounter(g, mv, { combat_mode = "hybrid_king" })
+                enc:auto_resolve(rng)
+                enc:commit_to_game(g)
+            else
+                g:apply_move(mv)
+            end
+        end
+        T.assert_true(g.game_over, "3P FFA bot game completed")
+        for _, wid in ipairs(g.winner_ids) do
+            T.assert_true(wid >= 1 and wid <= 3, "inactive Seat 4 must never win 3P match")
+        end
+    end)
 end
 
 return M

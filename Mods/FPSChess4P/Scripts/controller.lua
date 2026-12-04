@@ -74,6 +74,7 @@ function Controller.new(cfg)
 
     self.hud = HudOverlay.new(cfg, {
         on_config_changed = function(field)
+            local prev_active_n = self.game and self.game:get_active_seat_count() or nil
             if self.game then
                 self.game.opts.game_mode = self.cfg.game_mode
                 self.game.opts.elimination_policy = self.cfg.rules.elimination_policy
@@ -84,9 +85,16 @@ function Controller.new(cfg)
             if field == "enabled" then
                 if not self.cfg.enabled_by_default and self.active then
                     self:teardown_match()
-                    self.hud:show_toast("4P Mode OFF (next/current match returns to vanilla)")
+                    self.hud:show_toast("4P/3P Mode OFF (next/current match returns to vanilla)")
                 elseif self.cfg.enabled_by_default and Compat.is_valid(self.board) then
                     self:start_or_rebuild_match(self.board)
+                end
+            elseif field == "game_mode" and self.active and Compat.is_valid(self.board) then
+                local new_active_n = Constants.active_seat_count(self.cfg.game_mode)
+                if prev_active_n ~= new_active_n then
+                    -- Switching between 3P (48 pieces) and 4P (64 pieces) rebuilds the board cleanly
+                    self:start_or_rebuild_match(self.board)
+                    return
                 end
             elseif field == "board_layout" and self.active and self.game and Compat.is_valid(self.board) then
                 self.board_bridge:build_from_game(self.board, self.game)
@@ -404,9 +412,13 @@ function Controller:start_or_rebuild_match(board)
     self.board_bridge:sync_board_turn_flags(self.game)
     self.board_bridge:update_cameras(self.session_mgr, self.game.turn)
 
-    local mode_lbl = (self.cfg.game_mode == "teams_2v2") and "2v2 Teams" or "FFA"
-    self.hud:show_toast(string.format("4P %s ready! 160 squares, 64 pieces. %s's turn.",
-        mode_lbl, Constants.SEATS[self.game.turn].name_en))
+    local active_n = self.game:get_active_seat_count()
+    local piece_count = active_n * 16
+    local mode_lbl = (self.cfg.game_mode == "teams_2v2") and "4P 2v2 Teams"
+        or (self.cfg.game_mode == "ffa_3p") and "3P FFA"
+        or "4P FFA"
+    self.hud:show_toast(string.format("%s ready! 160 squares, %d pieces. %s's turn.",
+        mode_lbl, piece_count, Constants.SEATS[self.game.turn].name_en))
 
     if self.session_mgr.is_host and self.session_mgr.is_online then
         self.net:send("RESET", "1", true, self.session_mgr, self.board)
@@ -777,22 +789,34 @@ function Controller:register_console_commands()
     end)
 
     reg("4p_help", function()
-        Compat.info("Commands: 4p_menu | 4p_toggle | 4p_mode <ffa|teams_2v2> | 4p_combat <duel_1v1|hybrid_king|team_2v2|royal_rumble> | 4p_layout <expand|fit_table> | 4p_seat <1-4> <human|bot> | 4p_move <from> <to> | 4p_resign [seat] | 4p_resolve | 4p_rebuild | 4p_diag")
+        Compat.info("Commands: 4p_menu | 4p_toggle | 4p_mode <ffa|teams_2v2|ffa_3p|3p> | 4p_combat <duel_1v1|hybrid_king|team_2v2|royal_rumble> | 4p_layout <expand|fit_table> | 4p_seat <1-4> <human|bot> | 4p_move <from> <to> | 4p_resign [seat] | 4p_resolve | 4p_rebuild | 4p_diag")
     end)
 
     reg("4p_toggle", function()
         self.cfg.enabled_by_default = not self.cfg.enabled_by_default
-        self.hud:show_toast("4P Mode: " .. (self.cfg.enabled_by_default and "ON" or "OFF"))
+        self.hud:show_toast("4P/3P Mode: " .. (self.cfg.enabled_by_default and "ON" or "OFF"))
     end)
 
     reg("4p_mode", function(parts)
-        local m = parts[1]
-        if m == "ffa" or m == "teams_2v2" then
+        local raw = tostring(parts[1] or ""):lower()
+        local alias = {
+            ffa = "ffa", ["4p"] = "ffa", ffa4 = "ffa", ["4"] = "ffa",
+            teams_2v2 = "teams_2v2", ["2v2"] = "teams_2v2", teams = "teams_2v2",
+            ffa_3p = "ffa_3p", ["3p"] = "ffa_3p", ffa3 = "ffa_3p", ["3"] = "ffa_3p",
+        }
+        local m = alias[raw]
+        if m then
+            local prev_n = self.game and self.game:get_active_seat_count() or Constants.active_seat_count(self.cfg.game_mode)
             self.cfg.game_mode = m
-            if self.game then self.game.opts.game_mode = m end
-            self.hud:show_toast("4P Game Mode -> " .. m)
+            local next_n = Constants.active_seat_count(m)
+            if self.active and Compat.is_valid(self.board) and prev_n ~= next_n then
+                self:start_or_rebuild_match(self.board)
+            else
+                if self.game then self.game.opts.game_mode = m end
+                self.hud:show_toast("Game Mode -> " .. m)
+            end
         else
-            Compat.warn("Usage: 4p_mode <ffa|teams_2v2>")
+            Compat.warn("Usage: 4p_mode <ffa|teams_2v2|ffa_3p> (aliases: 4p, 2v2, 3p)")
         end
     end)
 

@@ -3,7 +3,7 @@
 local Constants = {}
 
 Constants.MOD_NAME = "FPSChess4P"
-Constants.MOD_VERSION = "1.0.2"
+Constants.MOD_VERSION = "1.1.0"
 Constants.PROTOCOL_VERSION = 1
 Constants.PROTOCOL_PREFIX = "[4P:"
 
@@ -154,12 +154,22 @@ Constants.FPS_COMBAT_POWER = {
 }
 
 -- Valid enum lists for UI cycling
-Constants.GAME_MODES = { "ffa", "teams_2v2" }
+Constants.GAME_MODES = { "ffa", "teams_2v2", "ffa_3p" }
 Constants.COMBAT_MODES = { "duel_1v1", "hybrid_king", "team_2v2", "royal_rumble" }
 Constants.BOARD_LAYOUTS = { "expand", "fit_table" }
 Constants.ELIMINATION_POLICIES = { "dead_blockers", "remove", "commandeer" }
 Constants.TIE_RULES = { "both_die", "defender_kept", "rollback" }
 Constants.CASUALTY_MODES = { "contested_only", "permadeath_all" }
 Constants.SEAT_CONTROL_TYPES = { "human", "bot" }
+
+--- Return the number of participating seats for a given `game_mode` (3 for ffa_3p, 4 otherwise).
+function Constants.active_seat_count(game_mode)
+    return (game_mode == "ffa_3p") and 3 or 4
+end
+
+--- Return true if `seat_id` (1..4) participates in `game_mode`.
+function Constants.is_seat_active(game_mode, seat_id)
+    return type(seat_id) == "number" and seat_id >= 1 and seat_id <= Constants.active_seat_count(game_mode)
+end
 
 return Constants

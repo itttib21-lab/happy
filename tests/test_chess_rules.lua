@@ -270,6 +270,60 @@ function M.run(T)
         T.assert_eq(#g2.en_passant, #g.en_passant)
         T.assert_eq(g2:serialize(), snap, "exact re-serialization match")
     end)
+
+    T.test("3-player ffa_3p spawns 48 pieces, rotates 1->2->3->1, excludes Seat 4 from ties, serializes cleanly", function()
+        local g = ChessRules.new({ game_mode = "ffa_3p", max_plies = 3 })
+        T.assert_eq(g:get_active_seat_count(), 3)
+        T.assert_false(g:is_seat_active(4), "Seat 4 inactive in ffa_3p")
+        T.assert_false(g.seats[4].alive, "Seat 4 not alive")
+        T.assert_eq(g.seats[4].eliminated_reason, "inactive")
+
+        local count, by_seat = 0, { 0, 0, 0, 0 }
+        for _, p in pairs(g.pieces) do
+            count = count + 1
+            by_seat[p.seat] = by_seat[p.seat] + 1
+        end
+        T.assert_eq(count, 48, "3 armies x 16 pieces = 48 pieces")
+        T.assert_eq(by_seat[1], 16)
+        T.assert_eq(by_seat[2], 16)
+        T.assert_eq(by_seat[3], 16)
+        T.assert_eq(by_seat[4], 0, "no pieces spawned for Seat 4")
+
+        -- Turn rotation: 1 -> 2 -> 3 -> 1 (skips inactive Seat 4)
+        T.assert_eq(g.turn, 1)
+        g:apply_move(g:find_legal_move(1, 6, 1, 6, 3))
+        T.assert_eq(g.turn, 2)
+        g:apply_move(g:find_legal_move(2, 1, 6, 3, 6))
+        T.assert_eq(g.turn, 3)
+
+        -- Roundtrip serialize/deserialize preserves ffa_3p inactive Seat 4
+        local snap = g:serialize()
+        local g2, err = ChessRules.deserialize(snap)
+        T.assert_eq(err, nil)
+        T.assert_eq(g2.opts.game_mode, "ffa_3p")
+        T.assert_false(g2:is_seat_active(4))
+        T.assert_false(g2.seats[4].alive)
+        T.assert_eq(g2.seats[4].eliminated_reason, "inactive")
+        T.assert_eq(g2:serialize(), snap)
+
+        -- 3rd move hits ply_cap at 0:0:0 -> tie ONLY across seats {1,2,3}, NOT Seat 4
+        g:apply_move(g:find_legal_move(3, 6, 12, 6, 10))
+        T.assert_true(g.game_over)
+        T.assert_eq(g.winner_type, "tie")
+        T.assert_eq(#g.winner_ids, 3, "tie includes only active seats 1..3")
+        for _, sid in ipairs(g.winner_ids) do
+            T.assert_true(sid <= 3)
+        end
+
+        -- Last standing win after seats 2 & 3 resign
+        local g3 = ChessRules.new({ game_mode = "ffa_3p" })
+        g3:resign(2)
+        T.assert_false(g3.game_over)
+        g3:resign(3)
+        T.assert_true(g3.game_over)
+        T.assert_eq(g3.winner_type, "seat")
+        T.assert_eq(g3.winner_ids[1], 1)
+    end)
 end
 
 return M

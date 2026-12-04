@@ -1012,6 +1012,51 @@ function M.run(T)
         _G.StaticConstructObject = nil
         clear_ue4ss_globals()
     end)
+
+    T.test("UE: 3-player ffa_3p mode patches session to 3 slots, spawns 48 pieces, tags [3P], shows OFF (3P) for Seat 4", function()
+        local env = setup_mock_ue4ss()
+        local cfg = deep_copy(require("config"))
+        cfg.game_mode = "ffa_3p"
+        cfg.debug_log = false
+        local board = env.make_vanilla_board()
+        board.LocalMultiplayer = true
+
+        local Controller = require("controller")
+        local ctrl = Controller.new(cfg)
+        ctrl:boot()
+        env.flush_delays()
+
+        -- 3P match built with 48 pieces and 96 wing squares
+        local pcount = 0
+        for _ in pairs(ctrl.board_bridge.piece_actors) do pcount = pcount + 1 end
+        T.assert_eq(pcount, 48, "spawned 48 piece actors in ffa_3p")
+        T.assert_eq(#ctrl.board_bridge.spawned_squares, 96, "still 160-square cross board")
+
+        -- AdvancedSessions patched to 3 slots (not 4) when game_mode == ffa_3p
+        local pub = make_param(2)
+        env.fire_hook("/Script/AdvancedSessions.CreateSessionCallbackProxyAdvanced:CreateAdvancedSession",
+            nil, nil, nil, nil, pub, make_param(0))
+        T.assert_eq(pub:get(), 3, "PublicConnections bumped 2 -> 3 for ffa_3p")
+
+        -- Menu shows OFF (3P) for Seat 4
+        local S = ctrl.hud:get_umg_strings("en")
+        T.assert_eq(ctrl.hud:_format_item_value("game_mode", S, ctrl.session_mgr), "3P FFA")
+        T.assert_eq(ctrl.hud:_format_item_value("seat4", S, ctrl.session_mgr), "OFF (3P)")
+
+        -- Switching via console command `4p_mode 4p` auto-rebuilds to 64 pieces; `4p_mode 3p` returns to 48
+        env.console_cmds["4p_mode"]("4p_mode 4p", { "4p" })
+        local pcount4 = 0
+        for _ in pairs(ctrl.board_bridge.piece_actors) do pcount4 = pcount4 + 1 end
+        T.assert_eq(pcount4, 64, "rebuilt to 64 pieces on 4p_mode 4p")
+
+        env.console_cmds["4p_mode"]("4p_mode 3p", { "3p" })
+        local pcount3 = 0
+        for _ in pairs(ctrl.board_bridge.piece_actors) do pcount3 = pcount3 + 1 end
+        T.assert_eq(pcount3, 48, "rebuilt back to 48 pieces on 4p_mode 3p")
+
+        ctrl:shutdown()
+        clear_ue4ss_globals()
+    end)
 end
 
 return M

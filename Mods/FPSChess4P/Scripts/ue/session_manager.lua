@@ -6,6 +6,7 @@
 --   * FPSChessGameInstance_C:JoinGame  (bypasses vanilla 2-player CheckFull for 4P sessions)
 --   * /Script/Engine.GameModeBase:OnPostLogin (raises GameSession.MaxPlayers to 4 & assigns seat 1..4)
 
+local Constants = require("core.constants")
 local Compat = require("ue.compat")
 local Reflection = require("ue.reflection")
 
@@ -41,18 +42,33 @@ function SessionManager:_is_4p_enabled()
     return self.cfg.enabled_by_default == true
 end
 
+--- Active seat count for the current format (3 in `ffa_3p`, 4 in `ffa` / `teams_2v2`).
+function SessionManager:get_active_seat_count()
+    return Constants.active_seat_count(self.cfg.game_mode)
+end
+
+function SessionManager:is_seat_active(seat_id)
+    return Constants.is_seat_active(self.cfg.game_mode, seat_id)
+end
+
+function SessionManager:get_target_player_count()
+    local max_cfg = (self.cfg.network and self.cfg.network.max_players) or 4
+    local active_n = self:get_active_seat_count()
+    return math.min(max_cfg, active_n)
+end
+
 --- Register native `/Script/` session hooks early during mod boot.
 function SessionManager:install_native_hooks()
     local net_cfg = self.cfg.network or {}
-    local target_slots = net_cfg.max_players or 4
 
-    -- 1. Bump PublicConnections from 2 -> 4 when creating Steam/LAN AdvancedSession
+    -- 1. Bump PublicConnections from 2 -> 3/4 when creating Steam/LAN AdvancedSession
     Compat.register_hook_once(
         "/Script/AdvancedSessions.CreateSessionCallbackProxyAdvanced:CreateAdvancedSession",
         function(_ctx, _world_ctx, _extra, _pc, public_conns, _private_conns)
             if not self:_is_4p_enabled() or not net_cfg.patch_session_slots then
                 return
             end
+            local target_slots = self:get_target_player_count()
             local cur = Compat.unwrap(public_conns)
             if type(cur) == "number" and cur < target_slots then
                 Compat.set_param(public_conns, target_slots)
@@ -63,13 +79,14 @@ function SessionManager:install_native_hooks()
         end
     )
 
-    -- 2. Keep PublicConnections == 4 across UpdateSession refreshes
+    -- 2. Keep PublicConnections == 3/4 across UpdateSession refreshes
     Compat.register_hook_once(
         "/Script/AdvancedSessions.UpdateSessionCallbackProxyAdvanced:UpdateSession",
         function(_ctx, _world_ctx, _extra, public_conns)
             if not self:_is_4p_enabled() or not net_cfg.patch_session_slots then
                 return
             end
+            local target_slots = self:get_target_player_count()
             local cur = Compat.unwrap(public_conns)
             if type(cur) == "number" and cur < target_slots then
                 Compat.set_param(public_conns, target_slots)
@@ -85,6 +102,7 @@ function SessionManager:install_native_hooks()
             if not self:_is_4p_enabled() or not net_cfg.patch_session_slots then
                 return
             end
+            local target_slots = self:get_target_player_count()
             local cur = Compat.unwrap(public_conns)
             if type(cur) == "number" and cur < target_slots then
                 Compat.set_param(public_conns, target_slots)
@@ -135,14 +153,16 @@ function SessionManager:install_game_instance_hooks()
         if not self:_is_4p_enabled() then return end
         self.is_host = true
         self.is_online = true
+        local target_slots = self:get_target_player_count()
         if net_cfg.tag_room_name then
             local inst = Compat.unwrap(ctx)
             local cur_name = Compat.to_string(Compat.get_prop(inst, "RoomName") or Compat.unwrap(room_name))
-            if cur_name ~= "" and cur_name:sub(1, 4) ~= "[4P]" then
-                Compat.set_prop(inst, "RoomName", "[4P] " .. cur_name)
+            local tag = (self.cfg.game_mode == "ffa_3p") and "[3P]" or "[4P]"
+            if cur_name ~= "" and cur_name:sub(1, 4) ~= "[4P]" and cur_name:sub(1, 4) ~= "[3P]" then
+                Compat.set_prop(inst, "RoomName", tag .. " " .. cur_name)
             end
         end
-        Compat.info("HostGame intercepted in 4P mode (max %d slots)", net_cfg.max_players or 4)
+        Compat.info("HostGame intercepted in %s mode (max %d slots)", tostring(self.cfg.game_mode), target_slots)
     end)
 
     Reflection.hook_bp_func(gi, "JoinGame", function(_ctx, _session, _umg_session, check_full)
@@ -166,7 +186,7 @@ function SessionManager:ensure_game_session_capacity(game_mode)
     if not Compat.is_valid(gm) then return false end
     local gs = Compat.get_prop(gm, "GameSession")
     if not Compat.is_valid(gs) then return false end
-    local max_p = (self.cfg.network and self.cfg.network.max_players) or 4
+    local max_p = self:get_target_player_count()
     local cur = Compat.get_prop(gs, "MaxPlayers")
     if type(cur) ~= "number" or cur < max_p then
         Compat.set_prop(gs, "MaxPlayers", max_p)
@@ -218,15 +238,17 @@ function SessionManager:refresh_players_on_host(newly_joined_pc, board)
     local pcs = Compat.find_all("PlayerController")
     if #pcs == 0 then return end
 
-    -- Track already assigned controllers
+    local active_n = self:get_active_seat_count()
+    -- Track already assigned controllers (release any seat beyond active_n when switching 4P -> 3P)
     local assigned = {}
     for s = 1, 4 do
         local slot = self.seats[s]
-        if Compat.is_valid(slot.player_controller) then
+        if s <= active_n and Compat.is_valid(slot.player_controller) then
             local k = Compat.obj_key(slot.player_controller)
             assigned[k] = s
         else
             slot.player_controller = nil
+            slot.player_state = nil
             slot.net_key = nil
         end
     end
@@ -237,16 +259,16 @@ function SessionManager:refresh_players_on_host(newly_joined_pc, board)
     for idx, pc in ipairs(pcs) do
         local key = Compat.obj_key(pc)
         if key and not assigned[key] then
-            -- Find first unoccupied seat (preferring seats marked "human", else taking first bot seat)
+            -- Find first unoccupied active seat (preferring seats marked "human", else taking first bot seat)
             local chosen = nil
-            for s = 1, 4 do
+            for s = 1, active_n do
                 if not Compat.is_valid(self.seats[s].player_controller) and self.seats[s].control == "human" then
                     chosen = s
                     break
                 end
             end
             if not chosen then
-                for s = 1, 4 do
+                for s = 1, active_n do
                     if not Compat.is_valid(self.seats[s].player_controller) then
                         chosen = s
                         break
@@ -277,7 +299,7 @@ function SessionManager:refresh_players_on_host(newly_joined_pc, board)
                 end
                 Compat.info("Assigned %s -> Seat %d (%s)", slot.label, chosen, slot.control)
             else
-                Compat.warn("All 4 seats already occupied; extra controller #%d remains spectator", idx)
+                Compat.warn("All %d seats already occupied; extra controller #%d remains spectator", active_n, idx)
             end
         elseif key and assigned[key] then
             local s = assigned[key]
@@ -394,7 +416,8 @@ function SessionManager:is_hotseat_mode()
         return false
     end
     local humans = 0
-    for s = 1, 4 do
+    local active_n = self:get_active_seat_count()
+    for s = 1, active_n do
         if self.seats[s].control == "human" then
             humans = humans + 1
         end
@@ -404,9 +427,10 @@ end
 
 --- Find which seat corresponds to a given BP_Player_C pawn (returns active_turn in local hot-seat).
 function SessionManager:seat_for_pawn(pawn, active_turn)
+    local active_n = self:get_active_seat_count()
     if not self.is_online then
         -- Local single-PC mode: local player controls whichever human seat currently has the turn
-        if active_turn and self.seats[active_turn] and self.seats[active_turn].control == "human" then
+        if active_turn and active_turn <= active_n and self.seats[active_turn] and self.seats[active_turn].control == "human" then
             return active_turn
         end
         return self.local_seat
@@ -414,7 +438,7 @@ function SessionManager:seat_for_pawn(pawn, active_turn)
 
     local key = Compat.obj_key(pawn)
     if key then
-        for s = 1, 4 do
+        for s = 1, active_n do
             if Compat.is_valid(self.seats[s].player_pawn) and Compat.obj_key(self.seats[s].player_pawn) == key then
                 return s
             end
@@ -451,7 +475,8 @@ end
 
 function SessionManager:get_connected_human_count()
     local n = 0
-    for s = 1, 4 do
+    local active_n = self:get_active_seat_count()
+    for s = 1, active_n do
         if Compat.is_valid(self.seats[s].player_controller) then
             n = n + 1
         end

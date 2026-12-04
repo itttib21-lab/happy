@@ -6,8 +6,9 @@ local Config = {
     enabled_by_default = true,
 
     -- Game format:
-    --   "ffa"       - 4 players Free-for-All (last king standing or highest points)
-    --   "teams_2v2" - 2v2 Teams: White + Red (Alpha) vs Blue + Black (Omega)
+    --   "ffa"       - 4 players Free-for-All (last king standing or highest points, 64 pieces)
+    --   "teams_2v2" - 2v2 Teams: White + Red (Alpha) vs Blue + Black (Omega, 64 pieces)
+    --   "ffa_3p"    - 3 players Free-for-All: White + Blue + Red (Seat 4 inactive, 48 pieces)
     game_mode = "ffa",
 
     -- FPS combat format when a piece captures an enemy piece:

@@ -20,8 +20,11 @@ local STRINGS = {
         combat_duel = "1v1 DUEL",
         combat_2v2 = "2v2 TEAM SKIRMISH",
         combat_rumble = "4P ROYAL RUMBLE",
-        mode_ffa = "FFA",
+        combat_rumble_3p = "3P ROYAL RUMBLE",
+        mode_ffa = "4P FFA",
         mode_2v2 = "2v2 TEAMS",
+        mode_3p = "3P FFA",
+        seat_inactive = "OFF (3P)",
         out = "OUT",
         pts = "pts",
         turn = "TURN",
@@ -29,8 +32,8 @@ local STRINGS = {
         f7_hint = "[F7] Quick Resolve",
         nav_hint = "UP/DOWN: Select  LEFT/RIGHT: Change  ENTER: Action  INS/F8: Close",
         items = {
-            enabled = "4-Player Mode",
-            game_mode = "Format (FFA / 2v2)",
+            enabled = "3P / 4P Mode",
+            game_mode = "Format (4P / 2v2 / 3P)",
             combat_mode = "FPS Combat Mode",
             arena_casualties = "Arena Casualties",
             tie_rule = "Double-KO Tie Rule",
@@ -44,7 +47,7 @@ local STRINGS = {
             seat4 = "Seat 4 - Black (East)",
             language = "HUD Language",
             minimap = "Show 14x14 Minimap",
-            action_rebuild = ">> Apply & Start / Rebuild 4P Match",
+            action_rebuild = ">> Apply & Start / Rebuild Match",
             action_resign = ">> Resign Active Seat",
             action_diag = ">> Dump Runtime Diagnostics (F10)",
         },
@@ -59,8 +62,11 @@ local STRINGS = {
         combat_duel = "ДУЭЛЬ 1v1",
         combat_2v2 = "БОЙ 2v2",
         combat_rumble = "КОРОЛЕВСКАЯ БИТВА 4P",
-        mode_ffa = "FFA",
+        combat_rumble_3p = "КОРОЛЕВСКАЯ БИТВА 3P",
+        mode_ffa = "4P FFA",
         mode_2v2 = "2v2 КОМАНДЫ",
+        mode_3p = "3P FFA (3 игрока)",
+        seat_inactive = "ВЫКЛ (3P)",
         out = "ВЫБЫЛ",
         pts = "очк",
         turn = "ХОД",
@@ -68,8 +74,8 @@ local STRINGS = {
         f7_hint = "[F7] Быстрый исход",
         nav_hint = "ВВЕРХ/ВНИЗ: Выбор  ВЛЕВО/ВПРАВО: Сменить  ENTER: Действие  INS/F8: Закрыть",
         items = {
-            enabled = "Режим на 4 игроков",
-            game_mode = "Формат (FFA / 2v2)",
+            enabled = "Режим на 4 игроков (и 3P)",
+            game_mode = "Формат (4P / 2v2 / 3P)",
             combat_mode = "Формат FPS-боя",
             arena_casualties = "Потери помощников",
             tie_rule = "Правило ничьей (KO)",
@@ -83,7 +89,7 @@ local STRINGS = {
             seat4 = "Место 4 - Чёрные (Восток)",
             language = "Язык интерфейса",
             minimap = "Мини-карта 14x14",
-            action_rebuild = ">> Применить и запустить 4P матч",
+            action_rebuild = ">> Применить и запустить матч",
             action_resign = ">> Сдаться текущим игроком",
             action_diag = ">> Дамп диагностики (F10)",
         },
@@ -252,7 +258,11 @@ end
 
 function HudOverlay:_format_item_value(key, S, session_mgr)
     if key == "enabled" then return self.cfg.enabled_by_default and S.on or S.off
-    elseif key == "game_mode" then return self.cfg.game_mode == "teams_2v2" and S.mode_2v2 or S.mode_ffa
+    elseif key == "game_mode" then
+        if self.cfg.game_mode == "teams_2v2" then return S.mode_2v2
+        elseif self.cfg.game_mode == "ffa_3p" then return S.mode_3p
+        end
+        return S.mode_ffa
     elseif key == "combat_mode" then return self.cfg.combat_mode
     elseif key == "arena_casualties" then return self.cfg.arena_casualties
     elseif key == "tie_rule" then return self.cfg.tie_rule
@@ -262,6 +272,9 @@ function HudOverlay:_format_item_value(key, S, session_mgr)
     elseif key == "bside" then return self.cfg.use_bside_pieces and S.on or S.off
     elseif key == "seat1" or key == "seat2" or key == "seat3" or key == "seat4" then
         local sid = tonumber(key:sub(5))
+        if not Constants.is_seat_active(self.cfg.game_mode, sid) then
+            return S.seat_inactive
+        end
         local sl = session_mgr and session_mgr.seats[sid]
         if sl then
             return string.format("%s (%s)", sl.control:upper(), sl.label)
@@ -308,17 +321,21 @@ function HudOverlay:draw(hud, size_x, size_y, state)
         rect(hud, 0.05, 0.06, 0.09, 0.84, bx, by, bar_w, bar_h)
         rect(hud, 0.90, 0.72, 0.28, 0.90, bx, by, bar_w, 2.5 * sc)
 
-        local mode_badge = (game.opts.game_mode == "teams_2v2") and S.mode_2v2 or S.mode_ffa
-        text(hud, string.format("4P %s | %s | Ply %d", mode_badge, self.cfg.combat_mode, game.ply),
+        local active_n = game.get_active_seat_count and game:get_active_seat_count() or Constants.active_seat_count(game.opts.game_mode)
+        local mode_badge = (game.opts.game_mode == "teams_2v2") and S.mode_2v2
+            or (game.opts.game_mode == "ffa_3p") and S.mode_3p
+            or S.mode_ffa
+        text(hud, string.format("%s | %s | Ply %d", mode_badge, self.cfg.combat_mode, game.ply),
             0.94, 0.82, 0.42, 1.0, bx + 12 * sc, by + 6 * sc, font, 0.95 * sc)
         text(hud, S.menu_hint, 0.68, 0.72, 0.78, 0.9, bx + bar_w - 295 * sc, by + 6 * sc, font, 0.85 * sc)
 
-        -- 4 seat chips
-        local chip_w = (bar_w - 30 * sc) / 4
+        -- Active seat chips (3 for ffa_3p, 4 for ffa / teams_2v2)
+        local gap = 3 * sc
+        local chip_w = (bar_w - 20 * sc - (active_n - 1) * gap) / active_n
         local chip_y = by + 26 * sc
         local chip_h = 28 * sc
-        for s = 1, 4 do
-            local cx = bx + 10 * sc + (s - 1) * (chip_w + 3 * sc)
+        for s = 1, active_n do
+            local cx = bx + 10 * sc + (s - 1) * (chip_w + gap)
             local st = game.seats[s]
             local sinfo = Constants.SEATS[s]
             local col = sinfo.hud_color
@@ -358,8 +375,9 @@ function HudOverlay:draw(hud, size_x, size_y, state)
         -- Active FPS combat / spectator banner
         if combat and combat:is_in_combat() then
             local enc = combat.active_encounter
+            local rumble_lbl = (#enc.combatants == 3 or game.opts.game_mode == "ffa_3p") and S.combat_rumble_3p or S.combat_rumble
             local clabel = (enc.kind == "team_2v2") and S.combat_2v2
-                or (enc.kind == "royal_rumble") and S.combat_rumble
+                or (enc.kind == "royal_rumble") and rumble_lbl
                 or S.combat_duel
             local cy = H - 84 * sc
             rect(hud, 0.09, 0.04, 0.05, 0.84, (W - 520 * sc) * 0.5, cy, 520 * sc, 48 * sc)
