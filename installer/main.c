@@ -506,7 +506,7 @@ static void run_install_task(const install_options_t *opts, task_ctx_t *ctx, tas
     fc_wide_to_utf8(st.game_dir, game_u8, sizeof(game_u8));
     fc_wide_to_utf8(st.win64_dir, win64_u8, sizeof(win64_u8));
     ctx_log(ctx, "==================================================");
-    ctx_log(ctx, "Установка FPSChess4P v%s", APP_VERSION_STR);
+    ctx_log(ctx, "Установка FPSChess4P v%s (установщик v%s)", MOD_VERSION_STR, APP_VERSION_STR);
     ctx_log(ctx, "Папка игры: %s", game_u8);
     ctx_log(ctx, "Win64:      %s", win64_u8);
 
@@ -656,7 +656,19 @@ static void run_install_task(const install_options_t *opts, task_ctx_t *ctx, tas
                 ustats.detected_ue4ss_layout == FC_UE4SS_V4_SUBDIR ? "v4 ue4ss\\" : "v3 Win64\\");
 
         /* Re-inspect game folder so st.mods_dir matches the installed UE4SS layout */
-        fc_inspect_game_dir(st.game_dir, &st);
+        wchar_t saved_game_dir[FC_WPATH_MAX];
+        wcsncpy(saved_game_dir, st.game_dir, FC_WPATH_MAX - 1);
+        saved_game_dir[FC_WPATH_MAX - 1] = L'\0';
+        fc_inspect_game_dir(saved_game_dir, &st);
+        if (!st.valid_game || st.mods_dir[0] == L'\0') {
+            free(saved_user_cfg);
+            ctx_log(ctx, "[ОШИБКА] Не удалось повторно определить папку Mods после установки RE-UE4SS.");
+            wcscpy(res->summary, L"Не удалось определить папку Mods после установки RE-UE4SS.");
+            return;
+        }
+        char mods_u8[FC_MAX_PATH_UTF8];
+        fc_wide_to_utf8(st.mods_dir, mods_u8, sizeof(mods_u8));
+        ctx_log(ctx, "[OK] Целевая папка модов: %s", mods_u8);
     } else if (st.ue4ss_layout == FC_UE4SS_NONE) {
         ctx_log(ctx, "[!] ВНИМАНИЕ: RE-UE4SS не установлен и его загрузка отключена.");
         ctx_log(ctx, "    Для работы мода скачайте RE-UE4SS с https://github.com/UE4SS-RE/RE-UE4SS/releases");
@@ -691,7 +703,7 @@ static void run_install_task(const install_options_t *opts, task_ctx_t *ctx, tas
             wcscpy(res->summary, L"Внутренняя ошибка: встроенный архив мода отсутствует.");
             return;
         }
-        snprintf(source_label, sizeof(source_label), "встроенная копия v%s (офлайн)", APP_VERSION_STR);
+        snprintf(source_label, sizeof(source_label), "встроенная копия v%s (офлайн)", MOD_VERSION_STR);
         ctx_log(ctx, "[OK] Используется %s (%zu байт).", source_label, mod_zip_sz);
     } else {
         char dl_err[512] = {0};
@@ -708,9 +720,9 @@ static void run_install_task(const install_options_t *opts, task_ctx_t *ctx, tas
                    opts->custom_mod_url[0] == '\0' &&
                    load_embedded_mod_zip(&mod_zip_ptr, &mod_zip_sz)) {
             res->used_offline_fallback = true;
-            snprintf(source_label, sizeof(source_label), "встроенная копия v%s (резерв)", APP_VERSION_STR);
+            snprintf(source_label, sizeof(source_label), "встроенная копия v%s (резерв)", MOD_VERSION_STR);
             ctx_log(ctx, "[!] Онлайн-загрузка с GitHub не удалась (%s).", dl_err);
-            ctx_log(ctx, "[*] Переключаюсь на встроенную копию FPSChess4P v%s внутри установщика...", APP_VERSION_STR);
+            ctx_log(ctx, "[*] Переключаюсь на встроенную копию FPSChess4P v%s внутри установщика...", MOD_VERSION_STR);
         } else {
             free(saved_user_cfg);
             ctx_log(ctx, "[ОШИБКА] Не удалось скачать мод: %s", dl_err);
@@ -732,8 +744,20 @@ static void run_install_task(const install_options_t *opts, task_ctx_t *ctx, tas
         fc_http_response_free(&downloaded_mod);
         free(saved_user_cfg);
         if (fs_err == ERROR_ACCESS_DENIED) res->needs_elevation = true;
-        ctx_log(ctx, "[ОШИБКА] Не удалось создать папку Mods (код %lu).", fs_err);
-        _snwprintf(res->summary, 512, L"Не удалось создать папку Mods (код %lu).", fs_err);
+        char mods_u8[FC_MAX_PATH_UTF8];
+        fc_wide_to_utf8(st.mods_dir, mods_u8, sizeof(mods_u8));
+        if (fs_err == ERROR_ALREADY_EXISTS && fc_wfile_exists(st.mods_dir)) {
+            ctx_log(ctx, "[ОШИБКА] По пути %s находится файл вместо папки (код %lu).", mods_u8, fs_err);
+            _snwprintf(res->summary, 512,
+                       L"Не удалось создать папку Mods (%ls): существует одноимённый файл (код %lu).",
+                       st.mods_dir, fs_err);
+        } else {
+            ctx_log(ctx, "[ОШИБКА] Не удалось создать папку Mods: %s (код Windows: %lu).", mods_u8, fs_err);
+            _snwprintf(res->summary, 512,
+                       L"Не удалось создать папку Mods:\n%ls\n(код Windows: %lu).",
+                       st.mods_dir, fs_err);
+        }
+        res->summary[511] = L'\0';
         return;
     }
 
@@ -1313,11 +1337,11 @@ static void create_ui_controls(HWND hwnd) {
     );
     SendMessageW(g_app.combo_source, WM_SETFONT, (WPARAM)g_app.font_ui, FALSE);
     SendMessageW(g_app.combo_source, CB_ADDSTRING, 0,
-                 (LPARAM)L"Авто: скачать с GitHub (если недоступно — встроенная копия v" APP_VERSION_WSTR L")");
+                 (LPARAM)L"Авто: скачать с GitHub (если недоступно — встроенная копия v" MOD_VERSION_WSTR L")");
     SendMessageW(g_app.combo_source, CB_ADDSTRING, 0,
                  (LPARAM)L"Только скачать с GitHub (itttib21-lab/happy)");
     SendMessageW(g_app.combo_source, CB_ADDSTRING, 0,
-                 (LPARAM)L"Встроенная копия v" APP_VERSION_WSTR L" (офлайн, без интернета)");
+                 (LPARAM)L"Встроенная копия v" MOD_VERSION_WSTR L" (офлайн, без интернета)");
     SendMessageW(g_app.combo_source, CB_SETCURSEL, (WPARAM)g_app.initial_opts.source_mode, 0);
     y += S(30);
 

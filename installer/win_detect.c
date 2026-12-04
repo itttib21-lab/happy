@@ -71,16 +71,32 @@ static void normalize_wpath(const wchar_t *src, wchar_t *dst, size_t dst_chars) 
 
 bool fc_wmkdir_recursive(const wchar_t *dir_path, unsigned long *out_win_err) {
     if (out_win_err) *out_win_err = 0;
-    if (!dir_path || !*dir_path) return false;
+    if (!dir_path || !*dir_path) {
+        if (out_win_err) *out_win_err = ERROR_INVALID_PARAMETER;
+        return false;
+    }
     if (fc_wdir_exists(dir_path)) return true;
 
     wchar_t tmp[FC_WPATH_MAX];
     normalize_wpath(dir_path, tmp, FC_WPATH_MAX);
     size_t len = wcslen(tmp);
-    if (len == 0) return false;
+    if (len == 0) {
+        if (out_win_err) *out_win_err = ERROR_INVALID_PARAMETER;
+        return false;
+    }
 
     size_t start = 0;
-    if (len >= 2 && iswalpha(tmp[0]) && tmp[1] == L':') {
+    if (len >= 4 && wcsncmp(tmp, L"\\\\?\\", 4) == 0) {
+        if (len >= 8 && _wcsnicmp(tmp, L"\\\\?\\UNC\\", 8) == 0) {
+            start = 8;
+            while (start < len && tmp[start] != L'\\') start++;
+            if (start < len) start++;
+            while (start < len && tmp[start] != L'\\') start++;
+            if (start < len) start++;
+        } else {
+            start = (len >= 7 && tmp[6] == L'\\') ? 7 : 6;
+        }
+    } else if (len >= 2 && iswalpha(tmp[0]) && tmp[1] == L':') {
         start = (len >= 3 && tmp[2] == L'\\') ? 3 : 2;
     } else if (len >= 2 && tmp[0] == L'\\' && tmp[1] == L'\\') {
         /* Skip \\server\share */
@@ -482,11 +498,20 @@ bool fc_detect_fps_chess(wchar_t *out_game_dir, size_t out_chars) {
 
 void fc_inspect_game_dir(const wchar_t *input_dir, fc_game_status_t *out_status) {
     if (!out_status) return;
+
+    /* Copy input_dir BEFORE zeroing out_status so callers can safely pass out_status->game_dir */
+    wchar_t saved_input[FC_WPATH_MAX];
+    saved_input[0] = L'\0';
+    if (input_dir && *input_dir) {
+        wcsncpy(saved_input, input_dir, FC_WPATH_MAX - 1);
+        saved_input[FC_WPATH_MAX - 1] = L'\0';
+    }
+
     memset(out_status, 0, sizeof(*out_status));
-    if (!input_dir || !*input_dir) return;
+    if (saved_input[0] == L'\0') return;
 
     wchar_t root[FC_WPATH_MAX];
-    if (!try_resolve_game_root(input_dir, root, FC_WPATH_MAX)) {
+    if (!try_resolve_game_root(saved_input, root, FC_WPATH_MAX)) {
         return;
     }
 
