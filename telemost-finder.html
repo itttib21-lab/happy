@@ -102,9 +102,9 @@
     </div>
     <div class="card">
       <h2>Найти аккаунт</h2>
-      <p>Введите email, логин или имя (например <code>ivan.petrov</code>, <code>ivan@yandex.ru</code> или «Иван»).</p>
+      <p>Введите <b>ID аккаунта</b> (UUID вида <code>22222222-2222-2222-2222-222222222222</code>), email, логин или имя (например <code>ivan.petrov</code>, <code>ivan@yandex.ru</code> или «Иван»).</p>
       <div class="row">
-        <div style="flex:1;min-width:220px"><input type="text" id="q" placeholder="Логин, email или имя…" autocomplete="off"></div>
+        <div style="flex:1;min-width:220px"><input type="text" id="q" placeholder="ID аккаунта, логин, email или имя…" autocomplete="off"></div>
         <button class="btn" id="btnSearch">Найти</button>
       </div>
       <div id="searchResult"></div>
@@ -234,6 +234,7 @@ const DEMO_CONFERENCES = {
 
 function demoResponse(path, method, body) {
   body = body || {};
+  path = path.split("?")[0]; // отбрасываем query-строку (?limit=100 и т.п.)
   if (path === "/api/me") return {status:200, data:{...DEMO_USERS[0], organizations:[{id:100,name:"Демо-организация"}]}};
   if (path === "/api/users/search") {
     const q = (body.query||"").toLowerCase();
@@ -243,6 +244,12 @@ function demoResponse(path, method, body) {
   if (m) {
     const login = decodeURIComponent(m[1]).toLowerCase();
     const u = DEMO_USERS.find(u=>u.login.toLowerCase()===login||login.includes(u.login.toLowerCase()));
+    return u ? {status:200, data:u} : {status:404, data:{error:"not_found",message:"Пользователь не найден (демо)"}};
+  }
+  m = path.match(/^\/api\/users\/(.+)$/);
+  if (m) {
+    const id = decodeURIComponent(m[1]).toLowerCase();
+    const u = DEMO_USERS.find(u=>u.id.toLowerCase()===id);
     return u ? {status:200, data:u} : {status:404, data:{error:"not_found",message:"Пользователь не найден (демо)"}};
   }
   if (path === "/api/chats") return {status:200, data:{items:DEMO_CHATS}};
@@ -370,10 +377,19 @@ async function doSearch() {
   box.innerHTML = `<p class="muted">Ищем «${esc(q)}»…</p>`;
   const found = new Map();
   const errors = [];
-  try {
-    const u = await api("GET", "/api/users/login/" + encodeURIComponent(q));
-    if (u && u.id) found.set(u.id, u);
-  } catch (e) { if (e.status !== 404) errors.push(e); }
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(q);
+  if (isUuid) {
+    // Введён ID аккаунта (UUID) — ищем напрямую по идентификатору
+    try {
+      const u = await api("GET", "/api/users/" + encodeURIComponent(q));
+      if (u && u.id) found.set(u.id, u);
+    } catch (e) { if (e.status !== 404) errors.push(e); }
+  } else {
+    try {
+      const u = await api("GET", "/api/users/login/" + encodeURIComponent(q));
+      if (u && u.id) found.set(u.id, u);
+    } catch (e) { if (e.status !== 404) errors.push(e); }
+  }
   try {
     const r = await api("POST", "/api/users/search", { query: q, limit: 50 });
     (r.items || []).forEach(it => { const u = it.user || it; if (u && u.id) found.set(u.id, u); });
@@ -439,14 +455,19 @@ $("btnWhere").addEventListener("click", async () => {
     }
 
     const registry = getRegistry();
+    const stale = [];
     for (const conf of registry) {
       try {
         const co = await api("GET", `/api/conferences/${encodeURIComponent(conf.id)}/cohosts`);
         const emails = (co.items || co || []).map(c => (c.email || c.user_id || "").toLowerCase());
         const login = (currentUser.login || "").toLowerCase();
         if (emails.some(e => login && e.includes(login))) confsFound.push(conf);
-      } catch (e) { /* пропускаем */ }
+      } catch (e) {
+        // Звонок не найден (например, демо-запись из прошлой сессии) — убираем из реестра молча
+        if (e.status === 404) stale.push(conf.id);
+      }
     }
+    if (stale.length) setRegistry(getRegistry().filter(c => !stale.includes(c.id)));
     if (!registry.length && DEMO) {
       for (const id of ["demo-call-1", "demo-call-2"]) {
         try {
@@ -472,7 +493,7 @@ $("btnWhere").addEventListener("click", async () => {
         confsFound.map(c => `<div class="chat-item"><div class="grow">
           <div class="chat-name">${esc(c.id)}</div>
           <div class="chat-desc"><a href="${esc(c.join_url || "#")}" target="_blank" rel="noopener">${esc(c.join_url || "")}</a></div></div>
-          <button class="btn ghost small" onclick="checkConf('${esc(c.id)}')">Открыть</button></div>`).join("");
+          <button class="btn ghost small" onclick="checkConf('${esc(c.id)}');switchTab('call')">Открыть</button></div>`).join("");
     }
     if (!chatsFound.length && !confsFound.length) {
       html = `<div class="empty">В доступных чатах и известных звонках аккаунт не найден.<br>Возможно, он состоит только в чатах, к которым у вас нет доступа.</div>`;
@@ -521,7 +542,11 @@ async function checkConf(raw) {
       <p class="small muted" style="margin-top:10px">Примечание: API показывает только соорганизаторов. Кто подключён к звонку прямо сейчас, Яндекс не отдаёт.</p>
     </div>`;
   } catch (e) {
-    box.innerHTML = errBox(e);
+    if (e.status === 404) {
+      box.innerHTML = `<div class="empty">Звонок «${esc(id)}» не найден.<br>Возможно, он удалён, ещё не создан или это запись из прошлой сессии.<br>Проверьте ID/ссылку.</div>`;
+    } else {
+      box.innerHTML = errBox(e);
+    }
   }
 }
 function extractConfId(v) {

@@ -282,11 +282,20 @@ async function doSearch() {
   box.innerHTML = `<p class="muted">Ищем «${esc(q)}»…</p>`;
   const found = new Map();
   const errors = [];
-  // 1) точный поиск по логину/email
-  try {
-    const u = await api("GET", "/api/users/login/" + encodeURIComponent(q));
-    if (u && u.id) found.set(u.id, u);
-  } catch (e) { if (e.status !== 404) errors.push(e); }
+  // 0) если введён ID аккаунта (UUID) — ищем напрямую по идентификатору
+  const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(q);
+  if (isUuid) {
+    try {
+      const u = await api("GET", "/api/users/" + encodeURIComponent(q));
+      if (u && u.id) found.set(u.id, u);
+    } catch (e) { if (e.status !== 404) errors.push(e); }
+  } else {
+    // 1) точный поиск по логину/email
+    try {
+      const u = await api("GET", "/api/users/login/" + encodeURIComponent(q));
+      if (u && u.id) found.set(u.id, u);
+    } catch (e) { if (e.status !== 404) errors.push(e); }
+  }
   // 2) поиск по имени/подстроке
   try {
     const r = await api("POST", "/api/users/search", { query: q, limit: 50 });
@@ -357,14 +366,19 @@ $("btnWhere").addEventListener("click", async () => {
 
     // Звонки из локального реестра: проверяем соорганизаторов
     const registry = getRegistry();
+    const stale = [];
     for (const conf of registry) {
       try {
         const co = await api("GET", `/api/conferences/${encodeURIComponent(conf.id)}/cohosts`);
         const emails = (co.items || co || []).map(c => (c.email || c.user_id || "").toLowerCase());
         const login = (currentUser.login || "").toLowerCase();
         if (emails.some(e => login && e.includes(login))) confsFound.push(conf);
-      } catch (e) { /* пропускаем */ }
+      } catch (e) {
+        // Звонок не найден (например, демо-запись из прошлой сессии) — убираем из реестра молча
+        if (e.status === 404) stale.push(conf.id);
+      }
     }
+    if (stale.length) setRegistry(getRegistry().filter(c => !stale.includes(c.id)));
     // демо-звонки тоже проверяем, если реестр пуст
     if (!registry.length && DEMO) {
       for (const id of ["demo-call-1", "demo-call-2"]) {
@@ -440,7 +454,11 @@ async function checkConf(raw) {
       <p class="small muted" style="margin-top:10px">Примечание: API показывает только соорганизаторов. Кто подключён к звонку прямо сейчас, Яндекс не отдаёт.</p>
     </div>`;
   } catch (e) {
-    box.innerHTML = errBox(e);
+    if (e.status === 404) {
+      box.innerHTML = `<div class="empty">Звонок «${esc(id)}» не найден.<br>Возможно, он удалён, ещё не создан или это запись из прошлой сессии.<br>Проверьте ID/ссылку.</div>`;
+    } else {
+      box.innerHTML = errBox(e);
+    }
   }
 }
 function extractConfId(v) {

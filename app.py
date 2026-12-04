@@ -92,6 +92,13 @@ def demo_response(path: str, method: str, body: dict | None) -> tuple[int, objec
             if u["login"].lower() == login or login in u["login"].lower():
                 return 200, u
         return 404, {"error": "not_found", "message": "Пользователь не найден (демо)"}
+    m = re.match(r"^/api/users/(.+)$", path)
+    if m:
+        user_id = unquote(m.group(1)).lower()
+        for u in DEMO_USERS:
+            if u["id"].lower() == user_id:
+                return 200, u
+        return 404, {"error": "not_found", "message": "Пользователь не найден (демо)"}
     if path == "/api/chats":
         return 200, {"items": DEMO_CHATS}
     if path == "/api/chats/search":
