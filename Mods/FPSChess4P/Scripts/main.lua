@@ -38,6 +38,42 @@ local function deep_merge(dst, src)
 end
 
 local Config = require("config")
+local Compat = require("ue.compat")
+
+-- Mirror logs into <mod_root>/boot.log so startup diagnostics are always visible even when UE4SS console is hidden
+local boot_log_file = nil
+local function open_boot_log()
+    local targets = {}
+    if MOD_ROOT_DIR then
+        targets[#targets + 1] = MOD_ROOT_DIR .. "/boot.log"
+    end
+    targets[#targets + 1] = "ue4ss/Mods/FPSChess4P/boot.log"
+    targets[#targets + 1] = "Mods/FPSChess4P/boot.log"
+    for _, p in ipairs(targets) do
+        local f = io.open(p, "w")
+        if f then
+            boot_log_file = f
+            f:write(string.format("[FPSChess4P] main.lua loaded (%s), root=%s\n",
+                os.date("%Y-%m-%d %H:%M:%S"), tostring(MOD_ROOT_DIR)))
+            f:flush()
+            return
+        end
+    end
+end
+
+pcall(open_boot_log)
+if boot_log_file then
+    local line_count = 0
+    Compat.set_log_sink(function(_level, _msg, line)
+        if boot_log_file and line_count < 2000 then
+            line_count = line_count + 1
+            pcall(function()
+                boot_log_file:write(line)
+                boot_log_file:flush()
+            end)
+        end
+    end)
+end
 
 -- Optional user overrides kept outside updates (supports both v3 Mods/ and v4 ue4ss/Mods/)
 local user_cfg_candidates = {}
@@ -52,6 +88,7 @@ for _, candidate in ipairs(user_cfg_candidates) do
     local ok, user_tbl = pcall(dofile, candidate)
     if ok and type(user_tbl) == "table" then
         deep_merge(Config, user_tbl)
+        Compat.info("Loaded user_config.lua from %s", candidate)
         break
     end
 end
@@ -65,6 +102,17 @@ end
 
 local instance = Controller.new(Config)
 _G.__FPSChess4PController = instance
-instance:boot()
+
+local ok_boot, boot_err = xpcall(function()
+    instance:boot()
+end, function(e)
+    return (debug and debug.traceback) and debug.traceback(tostring(e), 2) or tostring(e)
+end)
+
+if not ok_boot then
+    Compat.err("FATAL boot error:\n%s", tostring(boot_err))
+else
+    Compat.info("Boot completed successfully!")
+end
 
 return instance

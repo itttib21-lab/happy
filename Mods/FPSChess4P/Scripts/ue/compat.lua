@@ -341,21 +341,22 @@ end
 --- Execute callback on the Unreal game thread safely.
 function Compat.run_game_thread(fn)
     if type(ExecuteInGameThread) == "function" then
-        ExecuteInGameThread(function()
+        local ok_sched, err_sched = pcall(ExecuteInGameThread, function()
             local ok, err = pcall(fn)
             if not ok then
                 Compat.err("GameThread callback error: %s", tostring(err))
             end
         end)
-    else
-        local ok, err = pcall(fn)
-        if not ok then
-            Compat.err("Callback error: %s", tostring(err))
-        end
+        if ok_sched then return end
+        Compat.warn("ExecuteInGameThread failed (%s); running directly", tostring(err_sched))
+    end
+    local ok, err = pcall(fn)
+    if not ok then
+        Compat.err("Callback error: %s", tostring(err))
     end
 end
 
---- One-shot delayed execution on the game thread (UE4SS v4.0 Delayed Actions + v3.x fallback).
+--- One-shot delayed execution on the game thread (UE4SS v4.0 Delayed Actions + safe v3.x fallback).
 function Compat.delay_ms(ms, fn)
     local wrapped = function()
         local ok, err = pcall(fn)
@@ -364,16 +365,21 @@ function Compat.delay_ms(ms, fn)
         end
     end
     if type(ExecuteInGameThreadWithDelay) == "function" then
-        return ExecuteInGameThreadWithDelay(ms, wrapped)
-    elseif type(ExecuteWithDelay) == "function" then
-        ExecuteWithDelay(ms, function()
+        local ok, handle = pcall(ExecuteInGameThreadWithDelay, ms, wrapped)
+        if ok then
+            return handle
+        end
+        Compat.warn("ExecuteInGameThreadWithDelay failed (%s); falling back to ExecuteWithDelay", tostring(handle))
+    end
+    if type(ExecuteWithDelay) == "function" then
+        local ok, err = pcall(ExecuteWithDelay, ms, function()
             Compat.run_game_thread(wrapped)
         end)
-        return nil
-    else
-        wrapped()
-        return nil
+        if ok then return nil end
+        Compat.warn("ExecuteWithDelay failed (%s); running inline", tostring(err))
     end
+    wrapped()
+    return nil
 end
 
 --- Repeating timer executed on the game thread; stops when `fn()` returns true.
@@ -381,30 +387,36 @@ function Compat.loop_ms(ms, fn)
     local stopped = false
     if type(LoopInGameThreadWithDelay) == "function" then
         local handle
-        handle = LoopInGameThreadWithDelay(ms, function()
-            if stopped then return true end
-            local ok, should_stop = pcall(fn)
-            if not ok then
-                Compat.err("Loop callback error: %s", tostring(should_stop))
+        local ok_loop, res_or_err = pcall(function()
+            handle = LoopInGameThreadWithDelay(ms, function()
+                if stopped then return true end
+                local ok, should_stop = pcall(fn)
+                if not ok then
+                    Compat.err("Loop callback error: %s", tostring(should_stop))
+                    return false
+                end
+                if should_stop == true then
+                    stopped = true
+                    if handle and type(CancelDelayedAction) == "function" then
+                        pcall(CancelDelayedAction, handle)
+                    end
+                    return true
+                end
                 return false
-            end
-            if should_stop == true then
+            end)
+        end)
+        if ok_loop then
+            return function()
                 stopped = true
                 if handle and type(CancelDelayedAction) == "function" then
                     pcall(CancelDelayedAction, handle)
                 end
-                return true
-            end
-            return false
-        end)
-        return function()
-            stopped = true
-            if handle and type(CancelDelayedAction) == "function" then
-                pcall(CancelDelayedAction, handle)
             end
         end
-    elseif type(LoopAsync) == "function" then
-        LoopAsync(ms, function()
+        Compat.warn("LoopInGameThreadWithDelay failed (%s); falling back to LoopAsync", tostring(res_or_err))
+    end
+    if type(LoopAsync) == "function" then
+        local ok_async, err_async = pcall(LoopAsync, ms, function()
             if stopped then return true end
             Compat.run_game_thread(function()
                 if stopped then return end
@@ -417,22 +429,53 @@ function Compat.loop_ms(ms, fn)
             end)
             return stopped
         end)
+        if not ok_async then
+            Compat.err("LoopAsync failed: %s", tostring(err_async))
+        end
         return function()
             stopped = true
         end
-    else
-        return function() stopped = true end
     end
+    return function() stopped = true end
 end
 
---- Safe keybind registration from string key name (e.g. "INSERT", "F8").
+local KEY_ALIASES = {
+    INSERT = "INS",
+    DELETE = "DEL",
+    UP = "UP_ARROW",
+    DOWN = "DOWN_ARROW",
+    LEFT = "LEFT_ARROW",
+    RIGHT = "RIGHT_ARROW",
+    ENTER = "RETURN",
+    ESC = "ESCAPE",
+    -- Reverse aliases in case a mock or legacy table uses short names
+    INS = "INSERT",
+    DEL = "DELETE",
+    UP_ARROW = "UP",
+    DOWN_ARROW = "DOWN",
+    LEFT_ARROW = "LEFT",
+    RIGHT_ARROW = "RIGHT",
+}
+
+--- Safe keybind registration from string key name (e.g. "INS", "F8", "UP_ARROW").
 function Compat.bind_key(key_name, fn, modifiers)
     if not key_name or key_name == "" then return false end
-    if type(RegisterKeyBind) ~= "function" or type(Key) ~= "table" then
+    if type(RegisterKeyBind) ~= "function" or Key == nil then
         return false
     end
-    local key_code = Key[key_name]
-    if not key_code then
+    local resolved_name = tostring(key_name):upper()
+    local ok_k, key_code = pcall(function() return Key[resolved_name] end)
+    if not ok_k or key_code == nil then
+        local alt = KEY_ALIASES[resolved_name]
+        if alt then
+            local ok_a, alt_code = pcall(function() return Key[alt] end)
+            if ok_a and alt_code ~= nil then
+                key_code = alt_code
+                resolved_name = alt
+            end
+        end
+    end
+    if key_code == nil then
         Compat.warn("Unknown key name in config: %s", tostring(key_name))
         return false
     end
@@ -445,8 +488,10 @@ function Compat.bind_key(key_name, fn, modifiers)
     else
         ok, err = pcall(RegisterKeyBind, key_code, safe_fn)
     end
-    if not ok then
-        Compat.warn("Failed to bind key %s: %s", tostring(key_name), tostring(err))
+    if ok then
+        Compat.log("Bound key: %s (code=%s)", resolved_name, tostring(key_code))
+    else
+        Compat.warn("Failed to bind key %s: %s", resolved_name, tostring(err))
     end
     return ok
 end

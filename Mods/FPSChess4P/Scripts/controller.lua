@@ -160,48 +160,36 @@ function Controller:boot()
 
     -- Watch for new map / player restarts to discover BP_ChessBoard_C & Blueprint hooks
     Compat.register_hook_once("/Script/Engine.PlayerController:ClientRestart", function()
-        Compat.delay_ms(600, function()
+        Compat.delay_ms(500, function()
             self:scan_world_objects()
+            self.hud:sync_umg(self, true)
         end)
     end)
-
-    -- NotifyOnNewObject fallback for late-spawned GameInstance / ChessBoard / ChatLog
-    if type(NotifyOnNewObject) == "function" then
-        pcall(NotifyOnNewObject, "/Script/Engine.Actor", function(actor)
-            if not Compat.is_valid(actor) then return end
-            local cname = Compat.get_short_name(Compat.get_class(actor)) or ""
-            local ov = self.cfg.overrides or {}
-            if cname == (ov.board_class_short or "BP_ChessBoard_C") then
-                Compat.delay_ms(700, function()
-                    if Compat.is_valid(actor) then
-                        self:attach_to_board(actor)
-                    end
-                end)
-            elseif cname == (ov.player_class_short or "BP_Player_C") then
-                Compat.delay_ms(200, function()
-                    if Compat.is_valid(actor) then
-                        self:hook_player_pawn(actor)
-                    end
-                end)
-            end
-        end)
-    end
 
     self:register_keybinds()
     self:register_console_commands()
 
-    -- Initial scan in case mod was hot-reloaded while already inside a match
+    -- Show startup toast and initial scan once the viewport is ready
+    self.hud:show_toast(string.format("FPSChess4P v%s loaded! Press [INS] or [F8] for menu.", Constants.MOD_VERSION), 6.0)
     Compat.delay_ms(500, function()
         self:scan_world_objects()
+        self.hud:sync_umg(self, true)
     end)
 
-    -- Periodic lightweight watcher: detects new boards, chat widgets, and runs host resync
+    -- Native UMG overlay refresh loop (FPS Chess has no Blueprint AHUD ReceiveDrawHUD)
+    local stop_umg = Compat.loop_ms(200, function()
+        self.hud:sync_umg(self, false)
+        return false
+    end)
+    self._stop_loops[#self._stop_loops + 1] = stop_umg
+
+    -- Periodic lightweight watcher: detects new boards, late-populated squares, chat widgets, and host resync
     local resync_accum = 0
-    local stop_watch = Compat.loop_ms(1500, function()
+    local stop_watch = Compat.loop_ms(800, function()
         self:scan_world_objects()
         local resync_ms = (self.cfg.network and self.cfg.network.resync_interval_ms) or 0
         if resync_ms > 0 and self.active and self.game and self.session_mgr.is_host and self.session_mgr.is_online then
-            resync_accum = resync_accum + 1500
+            resync_accum = resync_accum + 800
             if resync_accum >= resync_ms and not self.combat_bridge:is_in_combat() then
                 resync_accum = 0
                 self.net:send("SYNC", self.game:serialize(), true, self.session_mgr, self.board)
@@ -218,6 +206,7 @@ function Controller:shutdown()
         pcall(stop)
     end
     self._stop_loops = {}
+    self.hud:hide_umg()
     self:teardown_match()
     Compat.unregister_all_hooks()
 end
@@ -241,7 +230,27 @@ function Controller:scan_world_objects()
         local bkey = Compat.obj_key(board)
         if bkey ~= self._last_board_key then
             self._last_board_key = bkey
+            self._last_retry_build_clock = os.clock()
             self:attach_to_board(board)
+        elseif self.cfg.enabled_by_default and not self.active and not self.board_bridge.rebuilding then
+            -- Retry auto-build if BP_ChessBoard_C spawned before vanilla Populate() created BP_Square_C actors
+            local now = os.clock()
+            if (now - (self._last_retry_build_clock or -99)) >= 2.0 then
+                self._last_retry_build_clock = now
+                local is_host = self.session_mgr:detect_authority(board)
+                if is_host then
+                    self:start_or_rebuild_match(board)
+                else
+                    self.game = ChessRules.new(self:_build_rules_opts())
+                    if self.board_bridge:build_from_game(board, self.game) then
+                        self.active = true
+                        self.net:send("HELLO", Constants.MOD_VERSION, false, self.session_mgr, board)
+                        self.hud:show_toast("4P Client synced — requesting host board state...")
+                    else
+                        self.game = nil
+                    end
+                end
+            end
         end
     else
         if self.active then
@@ -688,18 +697,35 @@ end
 
 function Controller:register_keybinds()
     local k = self.cfg.keys or {}
-    Compat.bind_key(k.toggle_menu, function() self.hud:toggle_menu() end)
-    Compat.bind_key(k.toggle_menu_alt, function() self.hud:toggle_menu() end)
-    Compat.bind_key(k.menu_up, function() self.hud:move_cursor(-1) end)
-    Compat.bind_key(k.menu_down, function() self.hud:move_cursor(1) end)
-    Compat.bind_key(k.menu_left, function() self.hud:adjust_current(-1) end)
-    Compat.bind_key(k.menu_right, function() self.hud:adjust_current(1) end)
-    Compat.bind_key(k.menu_confirm, function() self.hud:confirm_current() end)
+    local bound = 0
+    local function add(key_name, fn)
+        if Compat.bind_key(key_name, function()
+            fn()
+            self.hud:sync_umg(self, true)
+        end) then
+            bound = bound + 1
+        end
+    end
 
-    Compat.bind_key(k.toggle_minimap, function()
-        self.cfg.hud.show_minimap = not self.cfg.hud.show_minimap
+    add(k.toggle_menu, function()
+        local is_open = self.hud:toggle_menu()
+        Compat.info("Menu toggled: %s", is_open and "OPEN" or "CLOSED")
     end)
-    Compat.bind_key(k.cycle_spectator, function()
+    add(k.toggle_menu_alt, function()
+        local is_open = self.hud:toggle_menu()
+        Compat.info("Menu toggled (alt): %s", is_open and "OPEN" or "CLOSED")
+    end)
+    add(k.menu_up, function() self.hud:move_cursor(-1) end)
+    add(k.menu_down, function() self.hud:move_cursor(1) end)
+    add(k.menu_left, function() self.hud:adjust_current(-1) end)
+    add(k.menu_right, function() self.hud:adjust_current(1) end)
+    add(k.menu_confirm, function() self.hud:confirm_current() end)
+
+    add(k.toggle_minimap, function()
+        self.cfg.hud.show_minimap = not self.cfg.hud.show_minimap
+        self.hud:show_toast("Minimap: " .. (self.cfg.hud.show_minimap and "ON" or "OFF"), 2.0)
+    end)
+    add(k.cycle_spectator, function()
         if self.combat_bridge:is_in_combat() then
             local lbl = self.combat_bridge:cycle_spectator_view(self.session_mgr, self.board_bridge)
             if lbl then
@@ -708,23 +734,27 @@ function Controller:register_keybinds()
             end
         end
     end)
-    Compat.bind_key(k.resign_seat, function() self:request_resign() end)
-    Compat.bind_key(k.quick_resolve_fps, function()
+    add(k.resign_seat, function() self:request_resign() end)
+    add(k.quick_resolve_fps, function()
         if self.combat_bridge:is_in_combat() and self.session_mgr.is_host then
             self.combat_bridge:quick_resolve(self.board, self.session_mgr)
         end
     end)
-    Compat.bind_key(k.rebuild_board, function()
+    add(k.rebuild_board, function()
         if Compat.is_valid(self.board) then
             self:start_or_rebuild_match(self.board)
         else
             self:scan_world_objects()
+            if not Compat.is_valid(self.board) then
+                self.hud:show_toast("Start a chess match first, then press [F9] to rebuild 14x14 board.", 3.5)
+            end
         end
     end)
-    Compat.bind_key(k.dump_diagnostics, function()
+    add(k.dump_diagnostics, function()
         local path = Diagnostics.dump_to_file(self)
         self.hud:show_toast(path and ("Diagnostics saved: " .. path) or "Diagnostics written to UE4SS.log")
     end)
+    Compat.info("Registered %d keybinds (menu=%s/%s)", bound, tostring(k.toggle_menu), tostring(k.toggle_menu_alt))
 end
 
 function Controller:register_console_commands()
@@ -736,12 +766,18 @@ function Controller:register_console_commands()
             if not ok then
                 Compat.err("Console command '%s' error: %s", name, tostring(err))
             end
+            self.hud:sync_umg(self, true)
             return true
         end)
     end
 
+    reg("4p_menu", function()
+        local is_open = self.hud:toggle_menu()
+        Compat.info("Menu: %s", is_open and "OPEN" or "CLOSED")
+    end)
+
     reg("4p_help", function()
-        Compat.info("Commands: 4p_toggle | 4p_mode <ffa|teams_2v2> | 4p_combat <duel_1v1|hybrid_king|team_2v2|royal_rumble> | 4p_layout <expand|fit_table> | 4p_seat <1-4> <human|bot> | 4p_move <from> <to> | 4p_resign [seat] | 4p_resolve | 4p_rebuild | 4p_diag")
+        Compat.info("Commands: 4p_menu | 4p_toggle | 4p_mode <ffa|teams_2v2> | 4p_combat <duel_1v1|hybrid_king|team_2v2|royal_rumble> | 4p_layout <expand|fit_table> | 4p_seat <1-4> <human|bot> | 4p_move <from> <to> | 4p_resign [seat] | 4p_resolve | 4p_rebuild | 4p_diag")
     end)
 
     reg("4p_toggle", function()

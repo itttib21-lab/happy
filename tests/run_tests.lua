@@ -72,6 +72,7 @@ local mod_files = {
     "Mods/FPSChess4P/Scripts/ue/net_transport.lua",
     "Mods/FPSChess4P/Scripts/ue/board_bridge.lua",
     "Mods/FPSChess4P/Scripts/ue/combat_bridge.lua",
+    "Mods/FPSChess4P/Scripts/ue/umg_overlay.lua",
     "Mods/FPSChess4P/Scripts/ue/hud_overlay.lua",
     "Mods/FPSChess4P/Scripts/ue/diagnostics.lua",
 }

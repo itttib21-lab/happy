@@ -1,10 +1,12 @@
--- Pure UE4 AHUD:ReceiveDrawHUD overlay, 14x14 cross minimap, and interactive Insert/F8 menu.
--- Uses built-in DrawRect / DrawText / DrawLine (zero external DLL / ImGui dependency!).
+-- Hybrid UE4 HUD overlay: native UMG Viewport widgets (primary in FPS Chess, which has
+-- no Blueprint AHUD ReceiveDrawHUD) + AHUD:ReceiveDrawHUD Canvas fallback.
+-- Zero external DLL / ImGui dependency.
 
 local Constants = require("core.constants")
 local Geometry = require("core.board_geometry")
 local CombatBridge = require("ue.combat_bridge")
 local Compat = require("ue.compat")
+local UmgOverlay = require("ue.umg_overlay")
 
 local HudOverlay = {}
 HudOverlay.__index = HudOverlay
@@ -111,6 +113,8 @@ function HudOverlay.new(cfg, actions)
     self.toast_text = nil
     self.toast_until = 0
     self.spectator_label = "Overview"
+    self._ahud_last_clock = -999
+    self.umg = UmgOverlay.new(cfg)
     self.menu_keys = {
         "enabled", "game_mode", "combat_mode", "arena_casualties", "tie_rule",
         "board_layout", "elim_policy", "strict_check", "bside",
@@ -119,6 +123,29 @@ function HudOverlay.new(cfg, actions)
         "action_rebuild", "action_resign", "action_diag",
     }
     return self
+end
+
+--- Return localization table for UMG (UMG renders full UTF-8 / Cyrillic natively via FText).
+function HudOverlay:get_umg_strings(requested_lang)
+    local lang = (requested_lang == "ru") and "ru" or "en"
+    return STRINGS[lang] or STRINGS.en, lang
+end
+
+--- Sync native UMG viewport widgets whenever AHUD:ReceiveDrawHUD is not actively firing.
+function HudOverlay:sync_umg(state, force)
+    if not self.umg then return false end
+    -- Avoid duplicating UI if AHUD:ReceiveDrawHUD actually fired within the last second
+    if (os.clock() - self._ahud_last_clock) < 1.0 then
+        self.umg:hide_all()
+        return false
+    end
+    return self.umg:sync(self, state, force)
+end
+
+function HudOverlay:hide_umg()
+    if self.umg then
+        self.umg:hide_all()
+    end
 end
 
 function HudOverlay:show_toast(text, duration)
@@ -258,6 +285,8 @@ end
 function HudOverlay:draw(hud, size_x, size_y, state)
     if not (self.cfg.hud and self.cfg.hud.enabled) then return end
     if not Compat.is_valid(hud) then return end
+    self._ahud_last_clock = os.clock()
+    if self.umg then self.umg:hide_all() end
 
     local font = self:_resolve_font()
     local S, lang = self:_lang_table()

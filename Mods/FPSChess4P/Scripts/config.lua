@@ -145,14 +145,14 @@ local Config = {
         toast_duration_sec = 4.5,
     },
 
-    -- Keybind names (mapped to UE4SS `Key.<NAME>` table)
+    -- Keybind names (mapped to UE4SS `Key.<NAME>` table; common aliases like INSERT/UP are also accepted)
     keys = {
-        toggle_menu       = "INSERT",
+        toggle_menu       = "INS",
         toggle_menu_alt   = "F8",
-        menu_up           = "UP",
-        menu_down         = "DOWN",
-        menu_left         = "LEFT",
-        menu_right        = "RIGHT",
+        menu_up           = "UP_ARROW",
+        menu_down         = "DOWN_ARROW",
+        menu_left         = "LEFT_ARROW",
+        menu_right        = "RIGHT_ARROW",
         menu_confirm      = "RETURN",
         toggle_minimap    = "M",
         cycle_spectator   = "TAB",

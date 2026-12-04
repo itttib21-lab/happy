@@ -91,17 +91,20 @@ function Update-ModsTxt {
 
     foreach ($line in $lines) {
         if ($line -match $pattern) {
-            $found = $true
-            if ($Enable) {
+            if ($Enable -and -not $found) {
                 $newLines += "$ModName : 1"
+                $found = $true
             }
         } else {
+            if ($Enable -and -not $found -and ($line -match "^\s*;.*built-in keybinds" -or $line -match "^\s*Keybinds\s*:\s*[01]\s*$")) {
+                $newLines += "$ModName : 1"
+                $found = $true
+            }
             $newLines += $line
         }
     }
 
     if ($Enable -and -not $found) {
-        # Insert before Keybinds/built-ins comments at end
         $newLines += "$ModName : 1"
     }
 

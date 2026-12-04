@@ -204,9 +204,37 @@ static void test_mods_txt_update(void) {
     char *removed = fc_update_mods_txt(enabled, "FPSChess4P", false);
     EXPECT_STREQ(removed, initial, "roundtrip remove matches original");
 
+    /* User mods must always be inserted ABOVE Keybinds : 1 (and relocated if previously below) */
+    const char *with_keybinds =
+        "CheatManagerEnablerMod : 1\r\n"
+        "\r\n"
+        "; Built-in keybinds, do not move up!\r\n"
+        "Keybinds : 1\r\n";
+    char *above = fc_update_mods_txt(with_keybinds, "FPSChess4P", true);
+    EXPECT_TRUE(above != NULL, "above non-null");
+    const char *pos_mod = strstr(above, "FPSChess4P : 1");
+    const char *pos_kb_hdr = strstr(above, "; Built-in keybinds");
+    const char *pos_kb = strstr(above, "Keybinds : 1");
+    EXPECT_TRUE(pos_mod && pos_kb_hdr && pos_kb && pos_mod < pos_kb_hdr && pos_kb_hdr < pos_kb,
+                "inserted FPSChess4P above Keybinds header");
+
+    const char *below_kb =
+        "CheatManagerEnablerMod : 1\n"
+        "; Built-in keybinds, do not move up!\n"
+        "Keybinds : 1\n"
+        "FPSChess4P : 1\n";
+    char *moved = fc_update_mods_txt(below_kb, "FPSChess4P", true);
+    EXPECT_TRUE(moved != NULL, "moved non-null");
+    const char *m_first = strstr(moved, "FPSChess4P : 1");
+    const char *m_kb = strstr(moved, "Keybinds : 1");
+    EXPECT_TRUE(m_first && m_kb && m_first < m_kb, "relocated FPSChess4P above Keybinds");
+    EXPECT_TRUE(strstr(m_first + 1, "FPSChess4P") == NULL, "no duplicate below Keybinds");
+
     free(enabled);
     free(fixed);
     free(removed);
+    free(above);
+    free(moved);
 }
 
 static void test_mods_json_update(void) {
@@ -275,7 +303,7 @@ static void test_extract_real_embedded_mod_zip(void) {
     free(zip);
 
     EXPECT_TRUE(ok, "extract succeeded");
-    EXPECT_TRUE(stats.files_extracted == 19, "17 lua + enabled.txt + mod.json = 19 files");
+    EXPECT_TRUE(stats.files_extracted == 20, "18 lua + enabled.txt + mod.json = 20 files");
     EXPECT_TRUE(sink.saw_main_lua, "extracted Scripts/main.lua");
     EXPECT_TRUE(sink.saw_enabled_txt, "extracted enabled.txt");
     EXPECT_TRUE(sink.saw_mod_json, "extracted mod.json");

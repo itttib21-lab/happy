@@ -955,6 +955,17 @@ static bool line_matches_mod_txt(const char *line, size_t len, const char *mod_n
     return (i == len);
 }
 
+static bool line_is_keybinds_comment(const char *line, size_t len) {
+    size_t i = 0;
+    while (i < len && (line[i] == ' ' || line[i] == '\t')) i++;
+    if (i >= len || line[i] != ';') return false;
+    /* Match default RE-UE4SS header: "; Built-in keybinds, do not move up!" */
+    for (; i + 17 <= len; i++) {
+        if (fc_strncasecmp(line + i, "built-in keybinds", 17) == 0) return true;
+    }
+    return false;
+}
+
 char *fc_update_mods_txt(const char *input_utf8, const char *mod_name, bool enable) {
     if (!mod_name || !*mod_name) return NULL;
     const char *src = input_utf8 ? input_utf8 : "";
@@ -974,6 +985,7 @@ char *fc_update_mods_txt(const char *input_utf8, const char *mod_name, bool enab
     sb_init(&sb, strlen(src) + 128);
 
     bool written_mod = false;
+    bool target_is_keybinds = (fc_strcasecmp(mod_name, "Keybinds") == 0);
     const char *p = src;
     while (*p) {
         const char *nl = strchr(p, '\n');
@@ -988,8 +1000,16 @@ char *fc_update_mods_txt(const char *input_utf8, const char *mod_name, bool enab
                 sb_append(&sb, eol);
                 written_mod = true;
             }
-            /* Skip duplicates or remove entry when !enable */
+            /* Skip duplicates, misplaced entries below Keybinds, or remove when !enable */
         } else {
+            /* UE4SS requires user mods to be placed ABOVE `Keybinds : 1` */
+            if (enable && !written_mod && !target_is_keybinds &&
+                (line_is_keybinds_comment(p, clean_len) || line_matches_mod_txt(p, clean_len, "Keybinds"))) {
+                sb_append(&sb, mod_name);
+                sb_append(&sb, " : 1");
+                sb_append(&sb, eol);
+                written_mod = true;
+            }
             sb_append_n(&sb, p, clean_len);
             if (nl || enable) sb_append(&sb, eol);
         }

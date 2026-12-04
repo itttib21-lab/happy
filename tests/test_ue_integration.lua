@@ -732,6 +732,162 @@ function M.run(T)
         ctrl:shutdown()
         clear_ue4ss_globals()
     end)
+
+    T.test("UE: Key.INS/UP_ARROW aliases & UE4SS v4 delayed-action error fallback", function()
+        local env = setup_mock_ue4ss()
+        -- Use exact RE-UE4SS v4.0.0 key table names (INS, UP_ARROW, DOWN_ARROW, LEFT_ARROW, RIGHT_ARROW)
+        _G.Key = {
+            INS = 0x2D, F8 = 0x77, UP_ARROW = 0x26, DOWN_ARROW = 0x28,
+            LEFT_ARROW = 0x25, RIGHT_ARROW = 0x27, RETURN = 0x0D,
+            M = 0x4D, TAB = 0x09, F6 = 0x75, F7 = 0x76, F9 = 0x78, F10 = 0x79,
+        }
+        -- Simulate RE-UE4SS v4.0.0 throwing when EngineTick AOB scan failed
+        local async_loops = 0
+        local fallback_delays = 0
+        _G.ExecuteInGameThreadWithDelay = function()
+            error("Neither EngineTick nor ProcessEvent hooks are available")
+        end
+        _G.LoopInGameThreadWithDelay = function()
+            error("Neither EngineTick nor ProcessEvent hooks are available")
+        end
+        _G.ExecuteWithDelay = function(_ms, cb)
+            fallback_delays = fallback_delays + 1
+            cb()
+        end
+        _G.LoopAsync = function(_ms, _cb)
+            async_loops = async_loops + 1
+        end
+
+        local Compat = require("ue.compat")
+        local pressed = 0
+        -- Both canonical UE4SS names and legacy aliases (INSERT / UP) bind cleanly
+        T.assert_true(Compat.bind_key("INS", function() pressed = pressed + 1 end), "INS bound")
+        T.assert_true(Compat.bind_key("INSERT", function() pressed = pressed + 1 end), "INSERT alias bound")
+        T.assert_true(Compat.bind_key("UP", function() pressed = pressed + 1 end), "UP alias bound")
+        T.assert_true(Compat.bind_key("UP_ARROW", function() pressed = pressed + 1 end), "UP_ARROW bound")
+        T.assert_true(env.keybinds[0x2D] ~= nil, "INS code registered")
+        T.assert_true(env.keybinds[0x26] ~= nil, "UP_ARROW code registered")
+
+        local fired = false
+        Compat.delay_ms(100, function() fired = true end)
+        T.assert_true(fired, "delay_ms fell back to ExecuteWithDelay")
+        T.assert_eq(fallback_delays, 1)
+
+        local stop = Compat.loop_ms(200, function() return false end)
+        T.assert_eq(async_loops, 1, "loop_ms fell back to LoopAsync")
+        stop()
+
+        clear_ue4ss_globals()
+    end)
+
+    T.test("UE: Native UMG viewport overlay renders badge, menu (EN & RU), toast without AHUD", function()
+        local env = setup_mock_ue4ss()
+        local pc = env.make_actor("PlayerController", "/Script/Engine")
+        function pc:IsLocalController() return true end
+
+        local created_widgets = {}
+        local function make_slot()
+            return {
+                IsValid = function() return true end,
+                SetAutoSize = function() end,
+                SetPosition = function() end,
+                SetSize = function() end,
+                SetZOrder = function() end,
+            }
+        end
+        env.static_objs["/Script/UMG.Border"] = { IsValid = function() return true end, _cls = "Border" }
+        env.static_objs["/Game/Blueprints/UI/HUD/UMG_ChatMessage.UMG_ChatMessage_C"] = { IsValid = function() return true end }
+        env.static_objs["/Script/UMG.Default__WidgetLayoutLibrary"] = {
+            IsValid = function() return true end,
+            GetViewportSize = function() return { X = 1920, Y = 1080 } end,
+            GetViewportScale = function() return 1.0 end,
+        }
+        _G.StaticConstructObject = function()
+            return {
+                IsValid = function() return true end,
+                SetVisibility = function() end,
+                SetBrushColor = function() end,
+            }
+        end
+        env.static_objs["/Script/UMG.Default__WidgetBlueprintLibrary"] = {
+            IsValid = function() return true end,
+            Create = function()
+                local w = {
+                    _in_vp = false,
+                    _vis = 3,
+                    _text = "",
+                    IsValid = function() return true end,
+                    IsInViewport = function(self) return self._in_vp end,
+                    AddToViewport = function(self, z) self._in_vp = true; self._z = z end,
+                    SetVisibility = function(self, v) self._vis = v end,
+                    SetPositionInViewport = function() end,
+                    SetDesiredSizeInViewport = function() end,
+                    ForceLayoutPrepass = function() end,
+                    GetDesiredSize = function() return { X = 400, Y = 40 } end,
+                    SetRenderScale = function() end,
+                    PlayerName = {
+                        IsValid = function() return true end,
+                        SetText = function() end,
+                        SetVisibility = function() end,
+                    },
+                    WidgetTree = {
+                        IsValid = function() return true end,
+                        RootWidget = {
+                            IsValid = function() return true end,
+                            GetClass = function()
+                                return {
+                                    IsValid = function() return true end,
+                                    GetFName = function() return { ToString = function() return "CanvasPanel" end } end,
+                                }
+                            end,
+                            AddChildToCanvas = function() return make_slot() end,
+                        },
+                    },
+                }
+                w.ChatMessage = {
+                    IsValid = function() return true end,
+                    SetColorAndOpacity = function() end,
+                    SetText = function(_self, ft)
+                        w._text = type(ft) == "table" and tostring(ft.text or ft[1] or "") or tostring(ft)
+                    end,
+                }
+                created_widgets[#created_widgets + 1] = w
+                return w
+            end,
+        }
+        _G.FText = function(s) return { text = tostring(s) } end
+
+        local cfg = deep_copy(require("config"))
+        cfg.debug_log = false
+        cfg.hud.language = "ru"
+        local Controller = require("controller")
+        local ctrl = Controller.new(cfg)
+        ctrl:boot()
+        env.flush_delays()
+
+        -- Even with no AHUD:ReceiveDrawHUD call, UMG badge + toast rendered in viewport
+        T.assert_true(ctrl.hud.umg.available == true, "UMG overlay became available")
+        T.assert_true(ctrl.hud.umg.boxes.badge ~= nil, "badge box created")
+        T.assert_true(ctrl.hud.umg.boxes.badge.widget._text:find("FPSChess4P", 1, true) ~= nil, "badge text set")
+
+        -- Open menu via console command 4p_menu -> Cyrillic Russian menu rendered natively
+        env.console_cmds["4p_menu"]("4p_menu", {})
+        T.assert_true(ctrl.hud.menu_open, "menu opened via 4p_menu")
+        T.assert_true(ctrl.hud.umg.boxes.menu ~= nil, "menu box created")
+        T.assert_true(ctrl.hud.umg.boxes.menu.widget._text:find("Режим на 4 игроков", 1, true) ~= nil, "RU menu text rendered")
+        T.assert_eq(ctrl.hud.umg.boxes.menu.widget._vis, 3, "menu visible (HitTestInvisible)")
+
+        -- Close menu -> collapsed (no RemoveFromParent crash)
+        ctrl.hud:toggle_menu()
+        ctrl.hud:sync_umg(ctrl, true)
+        T.assert_eq(ctrl.hud.umg.boxes.menu.widget._vis, 1, "menu collapsed when closed")
+
+        -- Cleanup hides boxes
+        ctrl:shutdown()
+        T.assert_eq(ctrl.hud.umg.boxes.badge.widget._vis, 1, "badge hidden on shutdown")
+        _G.StaticConstructObject = nil
+        clear_ue4ss_globals()
+    end)
 end
 
 return M
