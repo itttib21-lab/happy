@@ -18,15 +18,6 @@ UmgOverlay.__index = UmgOverlay
 local VIS_COLLAPSED = 1
 local VIS_HIT_TEST_INVISIBLE = 3
 
-local PIECE_CHAR = {
-    pawn = "p",
-    knight = "n",
-    bishop = "b",
-    rook = "r",
-    queen = "q",
-    king = "k",
-}
-
 local SEAT_TAG = {
     [1] = "W",
     [2] = "B",
@@ -127,7 +118,25 @@ local function find_host_canvas_widget()
     return nil, nil, nil, count_vp
 end
 
--- Strategy A: Viewport-owned UMG_ChatMessage_C + dark Border background
+local function apply_border_style(border, color)
+    if not Compat.is_valid(border) then return end
+    pcall(function()
+        local br = border.Background
+        if br ~= nil then
+            br.DrawAs = 3 -- ESlateBrushDrawType::Box (solid tintable rect)
+        end
+    end)
+    Compat.call(border, "SetBrushColor", color)
+    Compat.call(border, "SetVisibility", VIS_HIT_TEST_INVISIBLE)
+end
+
+local function apply_text_shadow(label)
+    if not Compat.is_valid(label) then return end
+    Compat.call(label, "SetShadowOffset", { X = 1.5, Y = 1.5 })
+    Compat.call(label, "SetShadowColorAndOpacity", { R = 0.0, G = 0.0, B = 0.0, A = 0.96 })
+end
+
+-- Strategy A: Viewport-owned UMG_ChatMessage_C + guaranteed dark Border background
 function UmgOverlay:_create_chat_message_box(pc, z_order)
     local widget_lib = Compat.static_find("/Script/UMG.Default__WidgetBlueprintLibrary")
     if not Compat.is_valid(widget_lib) then
@@ -157,6 +166,7 @@ function UmgOverlay:_create_chat_message_box(pc, z_order)
     if not Compat.is_valid(label) then
         return nil, "ChatMessage_prop_missing"
     end
+    apply_text_shadow(label)
 
     local sender = Compat.get_prop(widget, "PlayerName")
     if Compat.is_valid(sender) then
@@ -164,22 +174,39 @@ function UmgOverlay:_create_chat_message_box(pc, z_order)
         Compat.call(sender, "SetVisibility", VIS_COLLAPSED)
     end
 
-    local bg, bg_slot = nil, nil
+    local bg, bg_slot, bg_is_external, bg_host = nil, nil, false, nil
+    local border_cls = Compat.static_find("/Script/UMG.Border")
     local tree = Compat.get_prop(widget, "WidgetTree")
     local root = Compat.is_valid(tree) and Compat.get_prop(tree, "RootWidget") or nil
-    if Compat.is_valid(tree) and Compat.is_valid(root) and Compat.get_short_name(Compat.get_class(root)) == "CanvasPanel" then
-        local border_cls = Compat.static_find("/Script/UMG.Border")
-        if Compat.is_valid(border_cls) then
-            local ok_b, border = pcall(StaticConstructObject, border_cls, tree)
+    if Compat.is_valid(border_cls) and Compat.is_valid(tree) and Compat.is_valid(root)
+        and Compat.get_short_name(Compat.get_class(root)) == "CanvasPanel" then
+        local ok_b, border = pcall(StaticConstructObject, border_cls, tree)
+        if ok_b and Compat.is_valid(border) then
+            Compat.call(border, "SetVisibility", VIS_HIT_TEST_INVISIBLE)
+            local ok_s, slot = Compat.call(root, "AddChildToCanvas", border)
+            if ok_s and Compat.is_valid(slot) then
+                Compat.call(slot, "SetAutoSize", false)
+                Compat.call(slot, "SetPosition", { X = 0, Y = 0 })
+                Compat.call(slot, "SetSize", { X = 1, Y = 1 })
+                Compat.call(slot, "SetZOrder", -1)
+                bg, bg_slot = border, slot
+            end
+        end
+    end
+
+    -- UMG_ChatMessage_C root is not a CanvasPanel in FPS Chess: mount a dark backing Border
+    -- in the active viewport UserWidget's CanvasPanel behind our viewport widget.
+    if not bg and Compat.is_valid(border_cls) then
+        local host, htree, hroot = find_host_canvas_widget()
+        if Compat.is_valid(host) then
+            local ok_b, border = pcall(StaticConstructObject, border_cls, htree)
             if ok_b and Compat.is_valid(border) then
                 Compat.call(border, "SetVisibility", VIS_HIT_TEST_INVISIBLE)
-                local ok_s, slot = Compat.call(root, "AddChildToCanvas", border)
+                local ok_s, slot = Compat.call(hroot, "AddChildToCanvas", border)
                 if ok_s and Compat.is_valid(slot) then
                     Compat.call(slot, "SetAutoSize", false)
-                    Compat.call(slot, "SetPosition", { X = 0, Y = 0 })
-                    Compat.call(slot, "SetSize", { X = 1, Y = 1 })
-                    Compat.call(slot, "SetZOrder", -1)
-                    bg, bg_slot = border, slot
+                    Compat.call(slot, "SetZOrder", z_order - 5)
+                    bg, bg_slot, bg_is_external, bg_host = border, slot, true, host
                 end
             end
         end
@@ -187,8 +214,13 @@ function UmgOverlay:_create_chat_message_box(pc, z_order)
 
     local ok_vp, vp_err = Compat.call(widget, "AddToViewport", z_order)
     if not ok_vp then
+        if bg_is_external and Compat.is_valid(bg) then
+            Compat.call(bg, "SetVisibility", VIS_COLLAPSED)
+        end
         return nil, "AddToViewport_failed:" .. tostring(vp_err)
     end
+    Compat.call(widget, "SetAlignmentInViewport", { X = 0.0, Y = 0.0 })
+    Compat.call(widget, "SetRenderTransformPivot", { X = 0.0, Y = 0.0 })
     Compat.call(widget, "SetVisibility", VIS_HIT_TEST_INVISIBLE)
     return {
         kind = "viewport_widget",
@@ -197,6 +229,9 @@ function UmgOverlay:_create_chat_message_box(pc, z_order)
         label = label,
         bg = bg,
         bg_slot = bg_slot,
+        bg_is_external = bg_is_external,
+        bg_host = bg_host,
+        z_order = z_order,
         last_text = nil,
         visible = true,
     }, nil
@@ -298,6 +333,7 @@ function UmgOverlay:_create_generic_text_box(pc, z_order, font_size)
     end
 
     copy_existing_game_font(label, font_size or 16)
+    apply_text_shadow(label)
     Compat.call(label, "SetVisibility", VIS_HIT_TEST_INVISIBLE)
     local ok_ts, tslot = Compat.call(root, "AddChildToCanvas", label)
     if ok_ts and Compat.is_valid(tslot) then
@@ -376,6 +412,9 @@ function UmgOverlay:_hide_box(name)
     if Compat.is_valid(item.widget) then
         Compat.call(item.widget, "SetVisibility", VIS_COLLAPSED)
     end
+    if item.bg_is_external and Compat.is_valid(item.bg) then
+        Compat.call(item.bg, "SetVisibility", VIS_COLLAPSED)
+    end
     if item.kind == "canvas_child" and Compat.is_valid(item.label) then
         Compat.call(item.label, "SetVisibility", VIS_COLLAPSED)
     end
@@ -390,13 +429,13 @@ function UmgOverlay:_place_box(item, text_str, x, y, w, h, bg_col, text_col)
     item.visible = true
 
     if item.kind == "canvas_child" then
-        Compat.call(item.bg, "SetVisibility", VIS_HIT_TEST_INVISIBLE)
-        Compat.call(item.bg, "SetBrushColor", color)
+        apply_border_style(item.bg, color)
         if item.bg_slot and Compat.is_valid(item.bg_slot) then
             Compat.call(item.bg_slot, "SetPosition", { X = x, Y = y })
             Compat.call(item.bg_slot, "SetSize", { X = w, Y = h })
         end
         Compat.call(item.label, "SetVisibility", VIS_HIT_TEST_INVISIBLE)
+        apply_text_shadow(item.label)
         if item.text_slot and Compat.is_valid(item.text_slot) then
             Compat.call(item.text_slot, "SetPosition", { X = x + 14, Y = y + 10 })
         end
@@ -414,16 +453,42 @@ function UmgOverlay:_place_box(item, text_str, x, y, w, h, bg_col, text_col)
     end
 
     -- viewport_widget (UMG_ChatMessage_C or generic UserWidget)
+    -- Re-attach external host Border if the underlying game UserWidget changed on level travel
+    if item.strategy == "chat_message" and (not item.bg or not Compat.is_valid(item.bg)
+        or (item.bg_is_external and (not Compat.is_valid(item.bg_host) or not select(2, Compat.call(item.bg_host, "IsInViewport"))))) then
+        local border_cls = Compat.static_find("/Script/UMG.Border")
+        if Compat.is_valid(border_cls) then
+            local host, htree, hroot = find_host_canvas_widget()
+            if Compat.is_valid(host) then
+                local ok_b, border = pcall(StaticConstructObject, border_cls, htree)
+                if ok_b and Compat.is_valid(border) then
+                    local ok_s, slot = Compat.call(hroot, "AddChildToCanvas", border)
+                    if ok_s and Compat.is_valid(slot) then
+                        Compat.call(slot, "SetAutoSize", false)
+                        Compat.call(slot, "SetZOrder", (item.z_order or 11900) - 5)
+                        item.bg, item.bg_slot, item.bg_is_external, item.bg_host = border, slot, true, host
+                    end
+                end
+            end
+        end
+    end
+
+    local pad_x = item.bg_is_external and 10 or 0
+    local pad_y = item.bg_is_external and 6 or 0
+    Compat.call(item.widget, "SetAlignmentInViewport", { X = 0.0, Y = 0.0 })
+    Compat.call(item.widget, "SetRenderTransformPivot", { X = 0.0, Y = 0.0 })
     Compat.call(item.widget, "SetVisibility", VIS_HIT_TEST_INVISIBLE)
-    Compat.call(item.widget, "SetPositionInViewport", { X = x, Y = y }, false)
-    Compat.call(item.widget, "SetDesiredSizeInViewport", { X = w, Y = h })
+    Compat.call(item.widget, "SetPositionInViewport", { X = x + pad_x, Y = y + pad_y }, false)
+    Compat.call(item.widget, "SetDesiredSizeInViewport", { X = w - pad_x * 2, Y = h - pad_y * 2 })
 
     if item.bg and Compat.is_valid(item.bg) then
         if item.bg_slot and Compat.is_valid(item.bg_slot) then
+            if item.bg_is_external then
+                Compat.call(item.bg_slot, "SetPosition", { X = x, Y = y })
+            end
             Compat.call(item.bg_slot, "SetSize", { X = w, Y = h })
         end
-        Compat.call(item.bg, "SetBrushColor", color)
-        Compat.call(item.bg, "SetVisibility", VIS_HIT_TEST_INVISIBLE)
+        apply_border_style(item.bg, color)
     end
 
     if text_col then
@@ -441,35 +506,38 @@ function UmgOverlay:_place_box(item, text_str, x, y, w, h, bg_col, text_col)
     Compat.call(item.widget, "ForceLayoutPrepass")
     local ok_d, desired = Compat.call(item.widget, "GetDesiredSize")
     if ok_d and desired and type(desired.X) == "number" and type(desired.Y) == "number" and desired.X > 1 and desired.Y > 1 then
-        local fit = math.min(1.0, (w - 12) / desired.X, (h - 8) / desired.Y)
-        if fit < 0.35 then fit = 0.35 end
+        local fit = math.min(1.0, (w - pad_x * 2 - 8) / desired.X, (h - pad_y * 2 - 6) / desired.Y)
+        if fit < 0.25 then fit = 0.25 end
         Compat.call(item.widget, "SetRenderScale", { X = fit, Y = fit })
     end
 end
 
 local function build_ascii_minimap(game)
-    local rows = { "14x14 MAP (W/B/R/K, *=King)" }
+    -- Compact 14-row cross using uniform 1-char cells + rank prefix so proportional game fonts
+    -- stay readable and all 14 ranks (including bottom White pieces) fit without clipping.
+    -- Uppercase = King (W/B/R/K), lowercase = piece (w/b/r/k), '-' = empty, 'x' = dead blocker.
+    local rows = { "14x14 MAP  (W=White B=Blue R=Red K=Black)" }
     for y = Constants.BOARD_SIZE - 1, 0, -1 do
-        local line = {}
+        local cells = {}
         for x = 0, Constants.BOARD_SIZE - 1 do
             if not Geometry.is_valid_square(x, y) then
-                line[#line + 1] = "  "
+                cells[#cells + 1] = "  "
             else
                 local p = game.grid[Geometry.square_key(x, y)]
                 if p then
                     if p.dead then
-                        line[#line + 1] = "xx"
+                        cells[#cells + 1] = "x"
                     elseif p.type == "king" then
-                        line[#line + 1] = SEAT_TAG[p.seat] .. "*"
+                        cells[#cells + 1] = SEAT_TAG[p.seat]
                     else
-                        line[#line + 1] = SEAT_TAG[p.seat] .. (PIECE_CHAR[p.type] or "?")
+                        cells[#cells + 1] = SEAT_TAG[p.seat]:lower()
                     end
                 else
-                    line[#line + 1] = ". "
+                    cells[#cells + 1] = "-"
                 end
             end
         end
-        rows[#rows + 1] = table.concat(line)
+        rows[#rows + 1] = string.format("%02d | %s", y + 1, table.concat(cells, " "))
     end
     return table.concat(rows, "\n")
 end
@@ -618,17 +686,21 @@ function UmgOverlay:sync(hud_overlay, state, force)
     end
 
     self.available = true
-    local bx = (game and self.cfg.enabled_by_default) and math.max(16, (W - badge_w) * 0.5) or (16 * sc)
-    self:_place_box(badge_box, badge_text, bx, 14 * sc, badge_w, badge_h,
-        { R = 0.04, G = 0.06, B = 0.11, A = 0.90 },
+    -- Anchor badge and toast at top-left so they never overlap FPS Chess's centered
+    -- "Waiting for other player to join..." or turn banners.
+    local bx = 16 * sc
+    local by = 12 * sc
+    badge_w = math.min(badge_w, (W - 32 * sc) * 0.62)
+    self:_place_box(badge_box, badge_text, bx, by, badge_w, badge_h,
+        { R = 0.04, G = 0.06, B = 0.11, A = 0.88 },
         { R = 0.96, G = 0.88, B = 0.48, A = 1.0 })
 
     if toast_text ~= "" then
         local tbox = self:_ensure_box("toast", pc, 11950, 15)
         if tbox then
-            local tw = 660 * sc
-            self:_place_box(tbox, toast_text, math.max(16, (W - tw) * 0.5), (14 + badge_h + 10), tw, 44 * sc,
-                { R = 0.05, G = 0.14, B = 0.24, A = 0.94 },
+            local tw = math.min(620 * sc, W - 32 * sc)
+            self:_place_box(tbox, toast_text, 16 * sc, by + badge_h + 8 * sc, tw, 44 * sc,
+                { R = 0.05, G = 0.14, B = 0.24, A = 0.92 },
                 { R = 0.95, G = 0.98, B = 1.0, A = 1.0 })
         end
     else
@@ -639,9 +711,9 @@ function UmgOverlay:sync(hud_overlay, state, force)
         local mbox = self:_ensure_box("menu", pc, 12100, 14)
         if mbox then
             local mw = math.min(W - 40, 740 * sc)
-            local mh = math.min(H - 96, 620 * sc)
-            self:_place_box(mbox, menu_text, 24 * sc, 68 * sc, mw, mh,
-                { R = 0.03, G = 0.05, B = 0.09, A = 0.95 },
+            local mh = math.min(H - 110, 620 * sc)
+            self:_place_box(mbox, menu_text, 16 * sc, by + badge_h + 12 * sc, mw, mh,
+                { R = 0.03, G = 0.05, B = 0.09, A = 0.94 },
                 { R = 0.94, G = 0.96, B = 0.99, A = 1.0 })
         end
     else
@@ -651,9 +723,12 @@ function UmgOverlay:sync(hud_overlay, state, force)
     if map_text ~= "" then
         local map_box = self:_ensure_box("minimap", pc, 11850, 11)
         if map_box then
-            local mw, mh = 320 * sc, 290 * sc
-            self:_place_box(map_box, map_text, math.max(16, W - mw - 18 * sc), math.max(80, H - mh - 18 * sc), mw, mh,
-                { R = 0.03, G = 0.04, B = 0.07, A = 0.82 },
+            local mw = math.min(340 * sc, W * 0.30)
+            local mh = math.min(340 * sc, H * 0.44)
+            local mx = math.max(16, W - mw - 18 * sc)
+            local my = math.max(96 * sc, H - mh - 48 * sc)
+            self:_place_box(map_box, map_text, mx, my, mw, mh,
+                { R = 0.03, G = 0.04, B = 0.07, A = 0.86 },
                 { R = 0.88, G = 0.92, B = 0.96, A = 1.0 })
         end
     else

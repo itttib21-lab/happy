@@ -476,11 +476,21 @@ function M.run(T)
         T.assert_eq(ctrl.game.turn, 2, "turn rotated to Seat 2 (Blue)")
         T.assert_true(ctrl.game:get_piece_at(6, 3) ~= nil, "pawn moved to (6,3)")
 
-        -- Switch to fit_table via console command
+        -- Default layout is now fit_table (8/14 scale) so all 160 squares fit on the 8x8 table
+        T.assert_eq(cfg.board_layout, "fit_table", "default layout is fit_table")
+        local sample_sq = ctrl.board_bridge:get_square_actor(0, 6)
+        T.assert_near(sample_sq._scale.X, 8.0 / 14.0, 1e-3, "scaled down by default for fit_table")
+
+        -- Switch to expand and back to fit_table via console command
+        env.console_cmds["4p_layout"]("4p_layout expand", { "expand" })
+        T.assert_eq(cfg.board_layout, "expand")
+        local sample_exp = ctrl.board_bridge:get_square_actor(0, 6)
+        T.assert_near(sample_exp._scale.X, 1.0, 1e-3, "full scale in expand layout")
+
         env.console_cmds["4p_layout"]("4p_layout fit_table", { "fit_table" })
         T.assert_eq(cfg.board_layout, "fit_table")
-        local sample_sq = ctrl.board_bridge:get_square_actor(0, 6)
-        T.assert_near(sample_sq._scale.X, 8.0 / 14.0, 1e-3, "scaled down for fit_table")
+        local sample_fit = ctrl.board_bridge:get_square_actor(0, 6)
+        T.assert_near(sample_fit._scale.X, 8.0 / 14.0, 1e-3, "scaled down again for fit_table")
 
         ctrl:shutdown()
         clear_ue4ss_globals()
@@ -1055,6 +1065,181 @@ function M.run(T)
         T.assert_eq(pcount3, 48, "rebuilt back to 48 pieces on 4p_mode 3p")
 
         ctrl:shutdown()
+        clear_ue4ss_globals()
+    end)
+
+    T.test("UE: tint_actor_meshes avoids false param cache and uses BasicShapeMaterial fallback when allowed", function()
+        local env = setup_mock_ue4ss()
+        local Reflection = require("ue.reflection")
+        Reflection.clear_cache()
+
+        -- Register mock BasicShapeMaterial in StaticFindObject
+        local basic_mat = env.make_actor("Material", "/Engine/BasicShapes", "BasicShapeMaterial")
+        local orig_sfo = _G.StaticFindObject
+        _G.StaticFindObject = function(path)
+            if path == "/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial" then
+                return basic_mat
+            end
+            return orig_sfo(path)
+        end
+
+        local native_mat = env.make_actor("Material", "/Game/Materials", "M_ChessPiece")
+        local created_from = nil
+        local written_params = {}
+        local piece = env.make_actor("BP_Piece_C", "/Game/Blueprints")
+        piece.StaticMesh = {
+            IsValid = function() return true end,
+            GetNumMaterials = function() return 1 end,
+            GetMaterial = function() return native_mat end,
+            CreateDynamicMaterialInstance = function(_, _, src_mat)
+                created_from = src_mat
+                return {
+                    IsValid = function() return true end,
+                    GetClass = function() return { IsValid = function() return true end, GetFName = function() return { ToString = function() return "MaterialInstanceDynamic" end } end } end,
+                    SetVectorParameterValue = function(_, fn, col)
+                        local k = type(fn) == "table" and fn:ToString() or tostring(fn)
+                        written_params[k] = col
+                    end,
+                    K2_GetVectorParameterValue = function() return { R = 0, G = 0, B = 0, A = 0 } end,
+                }
+            end,
+            SetMaterial = function() end,
+        }
+
+        -- Red (Seat 3) / Blue (Seat 2) pass allow_basic_fallback=true -> switches to BasicShapeMaterial + "Color"
+        local ok_red = Reflection.tint_actor_meshes(piece, { R = 0.9, G = 0.15, B = 0.15, A = 1.0 }, nil, true)
+        T.assert_true(ok_red, "tint applied via BasicShapeMaterial")
+        T.assert_true(created_from == basic_mat, "switched native parameterless material to BasicShapeMaterial")
+        T.assert_near(written_params["Color"].R, 0.9, 1e-3, "Color param set to red")
+
+        -- White/Black pass allow_basic_fallback=false -> keeps native material and tries ALL params (never caches false positive)
+        created_from = nil
+        written_params = {}
+        local ok_nat = Reflection.tint_actor_meshes(piece, { R = 0.1, G = 0.1, B = 0.1, A = 1.0 }, { "BaseColor", "Color", "Tint" }, false)
+        T.assert_true(ok_nat, "tint tried candidate params on native material")
+        T.assert_true(created_from == native_mat, "kept native material when fallback disabled")
+        T.assert_true(written_params["BaseColor"] ~= nil and written_params["Color"] ~= nil and written_params["Tint"] ~= nil,
+            "all candidate parameter names tried without false cache lock-in")
+
+        clear_ue4ss_globals()
+    end)
+
+    T.test("UE: UMG chat_message anchors badge top-left, attaches external host Border, and renders 14-row minimap", function()
+        local env = setup_mock_ue4ss()
+        local Reflection = require("ue.reflection")
+        Reflection.clear_cache()
+
+        local pc = env.make_pc("Host", true)
+        local board = env.make_vanilla_board()
+        board.LocalMultiplayer = true
+
+        -- Active game UserWidget with CanvasPanel root (for external dark Border backing)
+        local host_slots = {}
+        local host_canvas = {
+            IsValid = function() return true end,
+            GetClass = function() return { IsValid = function() return true end, GetFName = function() return { ToString = function() return "CanvasPanel" end } end } end,
+            AddChildToCanvas = function(_, child)
+                local s = {
+                    child = child,
+                    IsValid = function() return true end,
+                    SetAutoSize = function(self, v) self._auto = v end,
+                    SetPosition = function(self, p) self._pos = p end,
+                    SetSize = function(self, sz) self._size = sz end,
+                    SetZOrder = function(self, z) self._z = z end,
+                }
+                host_slots[#host_slots + 1] = s
+                return s
+            end,
+        }
+        local host_w = env.make_actor("UserWidget", "/Game/UI", "GameHUD")
+        host_w.IsInViewport = function() return true end
+        host_w.WidgetTree = { IsValid = function() return true end, RootWidget = host_canvas }
+
+        -- Mock UMG_ChatMessage_C whose root is a HorizontalBox (NOT CanvasPanel), matching live FPS Chess
+        local hbox_root = {
+            IsValid = function() return true end,
+            GetClass = function() return { IsValid = function() return true end, GetFName = function() return { ToString = function() return "HorizontalBox" end } end } end,
+        }
+        local msg_cls = env.make_actor("BlueprintGeneratedClass", "/Game/Blueprints/UI/HUD", "UMG_ChatMessage_C")
+        local border_cls = env.make_actor("Class", "/Script/UMG", "Border")
+        local widget_lib = {
+            IsValid = function() return true end,
+            Create = function()
+                local lbl = {
+                    IsValid = function() return true end,
+                    SetText = function(self, ft) self._text = ft.text or tostring(ft) end,
+                    SetColorAndOpacity = function() end,
+                    SetShadowOffset = function(self, o) self._shadow = o end,
+                    SetShadowColorAndOpacity = function() end,
+                }
+                return {
+                    IsValid = function() return true end,
+                    ChatMessage = lbl,
+                    WidgetTree = { IsValid = function() return true end, RootWidget = hbox_root },
+                    AddToViewport = function(self) self._in_vp = true end,
+                    IsInViewport = function(self) return self._in_vp == true end,
+                    SetVisibility = function(self, v) self._vis = v end,
+                    SetPositionInViewport = function(self, p) self._pos = p end,
+                    SetDesiredSizeInViewport = function(self, sz) self._size = sz end,
+                    SetAlignmentInViewport = function(self, a) self._align = a end,
+                    SetRenderTransformPivot = function(self, p) self._pivot = p end,
+                    ForceLayoutPrepass = function() end,
+                    GetDesiredSize = function() return { X = 300, Y = 400 } end,
+                    SetRenderScale = function(self, sc) self._scale = sc end,
+                }
+            end,
+        }
+        local layout_lib = {
+            IsValid = function() return true end,
+            GetViewportSize = function() return { X = 1920, Y = 1080 } end,
+            GetViewportScale = function() return 1.0 end,
+        }
+
+        local orig_sfo = _G.StaticFindObject
+        _G.StaticFindObject = function(path)
+            if path == "/Script/UMG.Default__WidgetBlueprintLibrary" then return widget_lib end
+            if path == "/Script/UMG.Default__WidgetLayoutLibrary" then return layout_lib end
+            if path == "/Game/Blueprints/UI/HUD/UMG_ChatMessage.UMG_ChatMessage_C" then return msg_cls end
+            if path == "/Script/UMG.Border" then return border_cls end
+            return orig_sfo(path)
+        end
+        _G.StaticConstructObject = function()
+            return {
+                IsValid = function() return true end,
+                Background = { DrawAs = 0 },
+                SetVisibility = function(self, v) self._vis = v end,
+                SetBrushColor = function(self, c) self._col = c end,
+            }
+        end
+        _G.FText = setmetatable({}, { __call = function(_, s) return { text = tostring(s) } end })
+
+        local cfg = deep_copy(require("config"))
+        cfg.game_mode = "ffa_3p"
+        cfg.hud.show_minimap = true
+        cfg.debug_log = false
+        local Controller = require("controller")
+        local ctrl = Controller.new(cfg)
+        ctrl:boot()
+        env.flush_delays()
+
+        local badge = ctrl.hud.umg.boxes.badge
+        T.assert_true(badge ~= nil and badge.strategy == "chat_message", "badge uses chat_message")
+        T.assert_true(badge.bg_is_external == true and badge.bg ~= nil, "attached external host Border backing")
+        T.assert_eq(badge.bg.Background.DrawAs, 3, "Border Background.DrawAs set to Box (3)")
+        T.assert_near(badge.bg_slot._pos.X, 16, 1e-3, "badge anchored at top-left X=16 (clear of centered Waiting text)")
+        T.assert_true(badge.label._shadow ~= nil, "drop shadow applied for readability")
+
+        local mm = ctrl.hud.umg.boxes.minimap
+        T.assert_true(mm ~= nil, "minimap box created")
+        T.assert_near(mm.widget._pivot.X, 0.0, 1e-3, "minimap scales from top-left pivot (0,0)")
+        T.assert_near(mm.widget._pivot.Y, 0.0, 1e-3, "minimap scales from top-left pivot Y=0")
+        T.assert_true(mm.bg_slot._pos.Y + mm.bg_slot._size.Y <= 1080 - 40, "minimap stays clear above bottom edge")
+        T.assert_true(mm.label._text:find("14 | ", 1, true) ~= nil and mm.label._text:find("01 | ", 1, true) ~= nil,
+            "compact minimap includes all 14 ranks from 14 down to 01")
+
+        ctrl:shutdown()
+        T.assert_eq(badge.bg._vis, 1, "external backing Border collapsed on shutdown")
+        _G.StaticConstructObject = nil
         clear_ue4ss_globals()
     end)
 end

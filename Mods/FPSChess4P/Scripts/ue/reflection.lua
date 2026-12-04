@@ -13,6 +13,9 @@ local Reflection = {
 function Reflection.clear_cache()
     Reflection._class_cache = {}
     Reflection._detected_color_param = nil
+    Reflection._basic_mat = nil
+    Reflection._basic_mat_tried = false
+    Reflection._logged_tint_mode = false
 end
 
 --- Extract `/Package/Path.Class_C` from a UClass's `GetFullName()`.
@@ -171,9 +174,69 @@ function Reflection.get_learned_piece_enum(piece_type)
     return Reflection._piece_enum_map[piece_type]
 end
 
+Reflection._basic_mat = nil
+Reflection._basic_mat_tried = false
+Reflection._logged_tint_mode = false
+
+local function get_basic_shape_material()
+    if Compat.is_valid(Reflection._basic_mat) then
+        return Reflection._basic_mat
+    end
+    if Reflection._basic_mat_tried then
+        return nil
+    end
+    Reflection._basic_mat_tried = true
+    local paths = {
+        "/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial",
+        "/Engine/EngineMaterials/WorldGridMaterial.WorldGridMaterial",
+    }
+    for _, p in ipairs(paths) do
+        local m = Compat.static_find(p)
+        if not Compat.is_valid(m) and type(LoadAsset) == "function" then
+            pcall(LoadAsset, p)
+            m = Compat.static_find(p)
+        end
+        if Compat.is_valid(m) and p:find("BasicShapeMaterial", 1, true) then
+            Reflection._basic_mat = m
+            Compat.info("Loaded UE4 BasicShapeMaterial for army/tile tinting")
+            return m
+        end
+    end
+    return nil
+end
+
+local function collect_material_vector_param_names(mat)
+    local names = {}
+    local seen = {}
+    local cur = mat
+    local depth = 0
+    while Compat.is_valid(cur) and depth < 4 do
+        depth = depth + 1
+        local vp = Compat.get_prop(cur, "VectorParameterValues")
+        if vp ~= nil then
+            for _, item in ipairs(Compat.tarray_to_list(vp)) do
+                if item ~= nil then
+                    local ok_n, nstr = pcall(function()
+                        local pi = item.ParameterInfo
+                        local raw = (pi and pi.Name) or item.ParameterName
+                        return raw and Compat.to_string(raw) or ""
+                    end)
+                    if ok_n and nstr and nstr ~= "" and not seen[nstr] then
+                        seen[nstr] = true
+                        names[#names + 1] = nstr
+                    end
+                end
+            end
+        end
+        cur = Compat.get_prop(cur, "Parent")
+    end
+    return names
+end
+
 --- Apply an RGBA linear tint to all static/skeletal mesh material slots on an actor via MID.
--- Automatically tries candidate parameter names from `config.overrides.material_color_params`.
-function Reflection.tint_actor_meshes(actor, rgba, param_candidates)
+-- When `allow_basic_fallback` is true and the actor's native material exposes no vector color
+-- parameters, switches the slot to a MID of UE4's built-in BasicShapeMaterial ("Color").
+function Reflection.tint_actor_meshes(actor, rgba, param_candidates, allow_basic_fallback)
     if not Compat.is_valid(actor) or not rgba then
         return false
     end
@@ -185,12 +248,10 @@ function Reflection.tint_actor_meshes(actor, rgba, param_candidates)
 
     local comps = {}
     -- Check standard named components from FPS Chess SDK first
-    for _, cname in ipairs({ "StaticMesh", "Mesh", "SquareSelect" }) do
-        if cname ~= "SquareSelect" then
-            local c = Compat.get_prop(actor, cname)
-            if Compat.is_valid(c) then
-                comps[#comps + 1] = c
-            end
+    for _, cname in ipairs({ "StaticMesh", "Mesh" }) do
+        local c = Compat.get_prop(actor, cname)
+        if Compat.is_valid(c) then
+            comps[#comps + 1] = c
         end
     end
 
@@ -223,16 +284,28 @@ function Reflection.tint_actor_meshes(actor, rgba, param_candidates)
         local n = (ok_cnt and type(mat_count) == "number" and mat_count > 0) and mat_count or 1
         for slot = 0, n - 1 do
             local ok_mat, cur_mat = Compat.call(comp, "GetMaterial", slot)
-            local mid = cur_mat
+            local real_vec_params = (ok_mat and Compat.is_valid(cur_mat)) and collect_material_vector_param_names(cur_mat) or {}
+            local use_basic = false
+            local base_mat = cur_mat
+
+            if allow_basic_fallback and #real_vec_params == 0 then
+                local bm = get_basic_shape_material()
+                if Compat.is_valid(bm) then
+                    base_mat = bm
+                    use_basic = true
+                end
+            end
+
+            local mid = base_mat
             local is_mid = false
-            if ok_mat and Compat.is_valid(cur_mat) then
-                local mcls = Compat.get_short_name(Compat.get_class(cur_mat)) or ""
+            if not use_basic and Compat.is_valid(base_mat) then
+                local mcls = Compat.get_short_name(Compat.get_class(base_mat)) or ""
                 is_mid = (mcls == "MaterialInstanceDynamic")
             end
             if not is_mid then
-                local ok_dmi, created = Compat.call(comp, "CreateDynamicMaterialInstance", slot, cur_mat, Compat.make_fname("None"))
+                local ok_dmi, created = Compat.call(comp, "CreateDynamicMaterialInstance", slot, base_mat, Compat.make_fname("None"))
                 if not ok_dmi or not Compat.is_valid(created) then
-                    ok_dmi, created = Compat.call(comp, "CreateDynamicMaterialInstance", slot, cur_mat)
+                    ok_dmi, created = Compat.call(comp, "CreateDynamicMaterialInstance", slot, base_mat)
                 end
                 if ok_dmi and Compat.is_valid(created) then
                     mid = created
@@ -241,36 +314,47 @@ function Reflection.tint_actor_meshes(actor, rgba, param_candidates)
             end
 
             if Compat.is_valid(mid) then
-                -- If we already identified a real vector parameter on this MID's parent, apply it first
-                local ok_try = false
-                if Reflection._detected_color_param then
-                    local fn = Compat.find_fname(Reflection._detected_color_param)
-                    if fn then
-                        local ok_set = Compat.call(mid, "SetVectorParameterValue", fn, color)
-                        if ok_set then ok_try = true end
+                local slot_applied = false
+                if use_basic then
+                    local ok_set = Compat.call(mid, "SetVectorParameterValue", Compat.make_fname("Color"), color)
+                    if ok_set then
+                        slot_applied = true
+                        if not Reflection._logged_tint_mode then
+                            Reflection._logged_tint_mode = true
+                            Compat.info("Tint mode active: BasicShapeMaterial (Color)")
+                        end
                     end
-                end
-                if not ok_try then
-                    for _, pname in ipairs(params) do
-                        local fn = Compat.find_fname(pname)
-                        if fn then
-                            -- Skip EmissiveColor unless nothing else applied
-                            if pname ~= "EmissiveColor" then
-                                local ok_set = Compat.call(mid, "SetVectorParameterValue", fn, color)
-                                if ok_set then
-                                    applied_any = true
-                                    -- Remember first non-zero valid parameter name if GetVectorParameterValue succeeds
-                                    if not Reflection._detected_color_param then
-                                        local ok_k = Compat.call(mid, "K2_GetVectorParameterValue", fn)
-                                        if ok_k then
-                                            Reflection._detected_color_param = pname
-                                        end
-                                    end
+                elseif #real_vec_params > 0 then
+                    for _, rp in ipairs(real_vec_params) do
+                        local low = rp:lower()
+                        if low:find("color", 1, true) or low:find("tint", 1, true) or low:find("albedo", 1, true) or low:find("diffuse", 1, true) then
+                            local ok_set = Compat.call(mid, "SetVectorParameterValue", Compat.make_fname(rp), color)
+                            if ok_set then
+                                slot_applied = true
+                                if not Reflection._logged_tint_mode then
+                                    Reflection._logged_tint_mode = true
+                                    Compat.info("Tint mode active: native material param '%s'", rp)
                                 end
                             end
                         end
                     end
-                else
+                end
+
+                -- Also try configured candidate parameter names when neither branch above wrote yet
+                if not slot_applied then
+                    for _, pname in ipairs(params) do
+                        if pname ~= "EmissiveColor" then
+                            local fn = Compat.find_fname(pname)
+                            if fn then
+                                local ok_set = Compat.call(mid, "SetVectorParameterValue", fn, color)
+                                if ok_set then
+                                    slot_applied = true
+                                end
+                            end
+                        end
+                    end
+                end
+                if slot_applied then
                     applied_any = true
                 end
             end

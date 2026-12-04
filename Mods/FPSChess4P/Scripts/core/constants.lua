@@ -3,7 +3,7 @@
 local Constants = {}
 
 Constants.MOD_NAME = "FPSChess4P"
-Constants.MOD_VERSION = "1.1.0"
+Constants.MOD_VERSION = "1.1.1"
 Constants.PROTOCOL_VERSION = 1
 Constants.PROTOCOL_PREFIX = "[4P:"
 

@@ -229,8 +229,9 @@ function BoardBridge:build_from_game(board, game)
     local sq_cls = Reflection.find_class(sq_short)
     self:_clear_vanilla_pieces()
 
-    local layout = self.cfg.board_layout or "expand"
+    local layout = self.cfg.board_layout or "fit_table"
     local scale_factor = (layout == "fit_table") and (8.0 / 14.0) or 1.0
+    local tile_z_lift = (layout == "fit_table") and 1.2 or 0.0
     local target_sq_scale = {
         X = self.orig_square_scale.X * scale_factor,
         Y = self.orig_square_scale.Y * scale_factor,
@@ -239,6 +240,20 @@ function BoardBridge:build_from_game(board, game)
     local sq_rot = { Pitch = 0, Yaw = self.frame.yaw_deg, Roll = 0 }
     local mat_params = self.cfg.overrides and self.cfg.overrides.material_color_params
 
+    local function style_square_tile(sq_actor, is_light, force_visible)
+        if not Compat.is_valid(sq_actor) then return end
+        if force_visible then
+            local sm = Compat.get_prop(sq_actor, "StaticMesh")
+            if Compat.is_valid(sm) then
+                Compat.call(sm, "SetHiddenInGame", false, false)
+                Compat.call(sm, "SetVisibility", true, false)
+            end
+            Compat.call(sq_actor, "SetActorHiddenInGame", false)
+            local tile_col = is_light and self.cfg.wing_light_color or self.cfg.wing_dark_color
+            Reflection.tint_actor_meshes(sq_actor, tile_col, mat_params, true)
+        end
+    end
+
     -- 1. Place/position all 160 squares (reuse 64 center, spawn 96 wings)
     self.squares = {}
     self.square_actor_xy = {}
@@ -246,19 +261,20 @@ function BoardBridge:build_from_game(board, game)
 
     for _, info in ipairs(Geometry.all_squares()) do
         local wpos = Geometry.square_to_world(self.frame, info.x, info.y, layout)
+        wpos.Z = wpos.Z + tile_z_lift
         local sq = self.orig_squares[info.key]
 
         if Compat.is_valid(sq) then
             Compat.set_actor_location(sq, wpos, true)
             Compat.set_actor_scale(sq, target_sq_scale)
+            -- In fit_table, paint visible 14x14 checkerboard tiles over the vanilla 8x8 surface
+            style_square_tile(sq, info.is_light, layout == "fit_table")
         elseif Compat.is_valid(sq_cls) then
             sq = Compat.spawn_actor(world, sq_cls, wpos, sq_rot)
             if Compat.is_valid(sq) then
                 Compat.set_actor_scale(sq, target_sq_scale)
                 Compat.call(sq, "SetActorEnableCollision", true)
-                -- Tint checkerboard parity on spawned wings so they visually match the board
-                local tile_col = info.is_light and self.cfg.wing_light_color or self.cfg.wing_dark_color
-                Reflection.tint_actor_meshes(sq, tile_col, mat_params)
+                style_square_tile(sq, info.is_light, true)
                 self.spawned_squares[#self.spawned_squares + 1] = sq
                 spawned_count = spawned_count + 1
             end
@@ -324,7 +340,11 @@ function BoardBridge:spawn_piece_actor(world, piece, scale_factor)
     local sq = self.squares[Geometry.square_key(piece.x, piece.y)]
     local sinfo = Constants.SEATS[piece.seat]
     Compat.set_prop(actor, "Black", sinfo.is_vanilla_black)
+    Compat.call(actor, "OnRep_Black")
     Compat.set_prop(actor, "BSide", piece.bside == true)
+    if piece.bside then
+        Compat.call(actor, "OnRep_BSide")
+    end
     Compat.set_prop(actor, "HasMoved", piece.has_moved == true)
     Compat.set_prop(actor, "BoardSquare", sq)
     Compat.set_prop(actor, "Selected", false)
@@ -361,7 +381,11 @@ function BoardBridge:apply_piece_tint(actor, seat_id, is_dead)
         rgba = (self.cfg.seat_colors and self.cfg.seat_colors[seat_id]) or Constants.SEATS[seat_id].default_color
     end
     local params = self.cfg.overrides and self.cfg.overrides.material_color_params
-    Reflection.tint_actor_meshes(actor, rgba, params)
+    -- Keep native white/black textures on living White (1) & Black (4) pieces when native material
+    -- lacks color params; switch Blue (2), Red (3), and dead grey blockers to BasicShapeMaterial so
+    -- all 3-4 armies are unmistakably distinct in-game.
+    local need_distinct = (is_dead == true) or (seat_id == 2) or (seat_id == 3)
+    Reflection.tint_actor_meshes(actor, rgba, params, need_distinct)
 end
 
 --- Reconcile UE4 piece actors incrementally from a `ChessRules:apply_move` result record.

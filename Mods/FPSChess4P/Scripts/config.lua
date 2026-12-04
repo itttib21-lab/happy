@@ -33,9 +33,9 @@ local Config = {
     friendly_fire_2v2 = false,
 
     -- Board layout on the UE4 table:
-    --   "expand"    - Reuse original 8x8 at center (full size) and spawn 96 wing BP_Square_C outward
-    --   "fit_table" - Scale all 160 squares & pieces by 8/14 (~0.571) so the entire 14x14 cross sits on the original 8x8 table
-    board_layout = "expand",
+    --   "fit_table" - (Default) Scale all 160 squares & pieces by 8/14 (~0.571) so the entire 14x14 cross & all armies fit cleanly on the original 8x8 table in camera view
+    --   "expand"    - Reuse original 8x8 at center (full size) and spawn 96 wing BP_Square_C outward past table edges
+    board_layout = "fit_table",
 
     -- Chess rules
     rules = {
