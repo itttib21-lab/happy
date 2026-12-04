@@ -8,7 +8,7 @@
     "dev": "node server.js",
     "start": "node server.js",
     "build": "node tools/build.mjs",
-    "test": "node tests/sanity.mjs && node tests/scene.mjs && node tests/live.mjs && node tests/dom.mjs",
+    "test": "node tests/sanity.mjs && node tests/scene.mjs && node tests/live.mjs && node tests/toggle.mjs && node tests/dom.mjs",
     "pack": "node tools/pack.mjs",
     "release": "npm run build && npm run pack && node tests/sanity.mjs && node tests/scene.mjs",
     "build:demo": "esbuild src/demo-main.js --bundle --format=iife --outfile=dist/demo.bundle.js"

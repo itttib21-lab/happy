@@ -92,7 +92,11 @@ export function boot() {
   hud.root.style.display = 'none';
 
   function apply(k, v) {
-    if (k === 'enabled') { setActive(v && active); return; }
+    if (k === 'enabled') {
+      if (v) { if (session) setActive(true); }
+      else setActive(false);
+      return;
+    }
     if (k === 'showHud') { hud.setHudVisible(v); hud.root.style.display = v ? '' : 'none'; return; }
     if (k === 'eyeOffset' || k === 'autoStart' || k === 'hideSprite' || k === 'debug') return;
     view.setOption(k, v);
@@ -362,8 +366,7 @@ export function boot() {
     if (e.code === 'KeyV') {
       const on = !active;
       clearTimeout(deathHandBack);
-      settings.set('enabled', on);
-      setActive(on);
+      settings.set('enabled', on); // apply() flips the view
       return;
     }
     if (e.code === 'KeyH') { settings.set('showHud', !settings.get('showHud')); return; }

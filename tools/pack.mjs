@@ -8,7 +8,7 @@ import zlib from 'node:zlib';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const MOD_DIR = path.join(ROOT, 'mods', 'happy-wheels-first-person');
-const DIST = path.join(ROOT, 'dist');
+const DIST = path.join(ROOT, 'release');
 
 const mod = JSON.parse(fs.readFileSync(path.join(MOD_DIR, 'mod.json'), 'utf8'));
 const outName = `first-person-3d-v${mod.version}.zip`;

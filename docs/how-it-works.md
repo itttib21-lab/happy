@@ -76,5 +76,5 @@ FirstPersonView.sync()  (src/view/first-person.js)
 `mods/happy-wheels-first-person/web/main.js`. Модулей у игры нет, поэтому three.js
 попадает в бандл (≈1.4 МБ, в zip ≈245 КБ).
 
-`npm run pack` — пакует в `dist/first-person-3d-v1.0.0.zip` в раскладке
+`npm run pack` — пакует в `release/first-person-3d-v1.0.0.zip` в раскладке
 `<mod-id>/mod.json`, `<mod-id>/web/main.js`.

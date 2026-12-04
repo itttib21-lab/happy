@@ -19,17 +19,16 @@ docs/                              ← установка, API, устройст
 tests/                             ← headless-проверки (без браузера и GPU)
 ```
 
-Готовый архив мода собирается в `dist/first-person-3d-v1.0.0.zip` командой
-`npm run pack` (в репозитории его нет — это бинарный артефакт).
+Готовый архив мода лежит в `release/first-person-3d-v1.0.0.zip` и пересобирается
+командой `npm run pack`.
 
 ## Поставить в игру
 
-Нужна **Steam-версия Happy Wheels** и лоадер модов, который даёт странице
-`window.HWMod` (публичный [JHWML](https://github.com/MathewRegier/jhwml) для 1.99.3,
-или [HWML](https://www.nexusmods.com/happywheels/mods/1) с Nexus).
+Нужна **Steam-версия Happy Wheels** и лоадер, который даёт странице `window.HWMod`:
+публичный [JHWML](https://github.com/MathewRegier/jhwml) (открытый SDK для 1.99.3).
 
 1. Поставь лоадер по его инструкции (патчится один файл игры, игра запускается).
-2. В игре: **F2 → Add a mod** → выбери `dist/first-person-3d-v1.0.0.zip` (не распаковывай).
+2. В игре: **F2 → Add a mod** → выбери `release/first-person-3d-v1.0.0.zip` (не распаковывай).
 3. Полностью перезапусти игру, зайди в любой уровень — вид включится сам.
 
 Вручную: распакуй архив в `Happy Wheels/mods/`, чтобы получилось
@@ -73,7 +72,7 @@ npm install
 npm run build        # mods/.../web/main.js — бандл мода с three.js внутри
 npm run build:demo   # dist/demo.bundle.js — для DOM-теста
 npm test             # физика, 3D-сцена, живой мод на фейковом HWMod, DOM-демо
-npm run pack         # dist/first-person-3d-v1.0.0.zip — архив для установки
+npm run pack         # release/first-person-3d-v1.0.0.zip — архив для установки
 ```
 
 Демо-сервер (`npm run dev`) отдаёт исходники напрямую, без сборки.
@@ -100,3 +99,5 @@ npm run pack         # dist/first-person-3d-v1.0.0.zip — архив для у�
 * Игра рисует паузу и экран смерти в собственный canvas, поэтому мод уступает экран
   на `Esc` и через несколько секунд после смерти.
 * Версии игры привязаны к лоадеру: обновилась игра — обнови лоадер.
+* Мод написан под API `window.HWMod` (JHWML). Лоадер HWML с Nexus использует другой
+  API (`HW.*`, файл `mod.js`) — для него нужен адаптер, его в этой версии нет.
