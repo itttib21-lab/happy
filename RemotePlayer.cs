@@ -92,6 +92,28 @@ namespace InternetCafeMP
         /// <summary>Локальное управление уже отключено (флаг против повторного обхода).</summary>
         private bool _localControlDisabled;
 
+        /// <summary>Клон уже в цели: интерполяция пропускается (нет нативных обращений к transform каждый кадр), пока не придёт новая цель.</summary>
+        private bool _settled;
+
+        /// <summary>Таймер периодической проверки «не сдвинули ли клон внешние силы» (с).</summary>
+        private float _settledCheckTimer;
+
+        /// <summary>Квадрат порога «дошёл до цели» (1 см).</summary>
+        private const float SettleEpsilonSqr = 0.0001f;
+
+        /// <summary>Порог «доворот завершён», градусы.</summary>
+        private const float SettleAngleEpsilon = 0.1f;
+
+        /// <summary>Интервал проверки смещения осевшего клона, с.</summary>
+        private const float SettledCheckInterval = 0.5f;
+
+        // Последние значения, переданные в Animator: повторно не пишем (нативные вызовы без изменений — лишняя работа).
+        private float _lastAnimatorSpeed = -1f;
+        private bool _lastAnimatorWalking;
+        private bool _lastAnimatorRunning;
+        private bool _lastAnimatorCrouching;
+        private bool _lastAnimatorSitting;
+
         /// <summary>
         /// Ищет Animator и кэширует его параметры.
         /// </summary>
@@ -122,6 +144,7 @@ namespace InternetCafeMP
             TargetYaw = yaw;
             HasTarget = false;
             LastTick = 0;
+            _settled = false;
 
             transform.SetPositionAndRotation(position, Quaternion.Euler(0f, yaw, 0f));
             gameObject.name = "RemotePlayer_" + PlayerId + "_" + PlayerName;
@@ -168,6 +191,7 @@ namespace InternetCafeMP
             LastTick = tick;
             TargetPosition = position;
             TargetYaw = yaw;
+            _settled = false;
 
             bool snap = !HasTarget || (position - transform.position).sqrMagnitude > SnapDistance * SnapDistance;
             if (snap)
@@ -257,12 +281,50 @@ namespace InternetCafeMP
                 return;
             }
 
+            if (_settled)
+            {
+                // Стоим на месте: раз в SettledCheckInterval убеждаемся, что клон не сдвинулся (физика/сцена).
+                _settledCheckTimer += deltaTime;
+                if (_settledCheckTimer < SettledCheckInterval)
+                {
+                    return;
+                }
+
+                _settledCheckTimer = 0f;
+                if (IsAtTarget())
+                {
+                    return;
+                }
+
+                _settled = false;
+            }
+
             float speed = GetInterpolationSpeed();
             float t = 1f - Mathf.Exp(-speed * deltaTime);
 
-            transform.position = Vector3.Lerp(transform.position, TargetPosition, t);
+            Vector3 position = Vector3.Lerp(transform.position, TargetPosition, t);
             Quaternion targetRotation = Quaternion.Euler(0f, TargetYaw, 0f);
-            transform.rotation = Quaternion.Slerp(transform.rotation, targetRotation, t);
+            Quaternion rotation = Quaternion.Slerp(transform.rotation, targetRotation, t);
+            transform.SetPositionAndRotation(position, rotation);
+
+            if ((position - TargetPosition).sqrMagnitude < SettleEpsilonSqr
+                && Mathf.Abs(Mathf.DeltaAngle(rotation.eulerAngles.y, TargetYaw)) < SettleAngleEpsilon)
+            {
+                // Дошли: ставим ровно в цель и дальше не трогаем transform до следующего пакета.
+                transform.SetPositionAndRotation(TargetPosition, targetRotation);
+                _settled = true;
+                _settledCheckTimer = 0f;
+            }
+        }
+
+        /// <summary>
+        /// Проверяет, находится ли клон точно в цели (позиция и поворот).
+        /// </summary>
+        /// <returns>true, если в цели.</returns>
+        private bool IsAtTarget()
+        {
+            return (transform.position - TargetPosition).sqrMagnitude < SettleEpsilonSqr
+                   && Mathf.Abs(Mathf.DeltaAngle(transform.eulerAngles.y, TargetYaw)) < SettleAngleEpsilon;
         }
 
         /// <summary>
@@ -285,28 +347,34 @@ namespace InternetCafeMP
                 return;
             }
 
-            if (_animatorParams.Contains(SpeedHash))
+            // Пишем в Animator только изменившиеся параметры (обычно 0–1 вызов на пакет вместо 5 на кадр).
+            if (SpeedMps != _lastAnimatorSpeed && _animatorParams.Contains(SpeedHash))
             {
+                _lastAnimatorSpeed = SpeedMps;
                 Animator.SetFloat(SpeedHash, SpeedMps);
             }
 
-            if (_animatorParams.Contains(IsWalkingHash))
+            if (IsWalking != _lastAnimatorWalking && _animatorParams.Contains(IsWalkingHash))
             {
+                _lastAnimatorWalking = IsWalking;
                 Animator.SetBool(IsWalkingHash, IsWalking);
             }
 
-            if (_animatorParams.Contains(IsRunningHash))
+            if (IsRunning != _lastAnimatorRunning && _animatorParams.Contains(IsRunningHash))
             {
+                _lastAnimatorRunning = IsRunning;
                 Animator.SetBool(IsRunningHash, IsRunning);
             }
 
-            if (_animatorParams.Contains(IsCrouchingHash))
+            if (IsCrouching != _lastAnimatorCrouching && _animatorParams.Contains(IsCrouchingHash))
             {
+                _lastAnimatorCrouching = IsCrouching;
                 Animator.SetBool(IsCrouchingHash, IsCrouching);
             }
 
-            if (_animatorParams.Contains(IsSittingHash))
+            if (IsSitting != _lastAnimatorSitting && _animatorParams.Contains(IsSittingHash))
             {
+                _lastAnimatorSitting = IsSitting;
                 Animator.SetBool(IsSittingHash, IsSitting);
             }
         }

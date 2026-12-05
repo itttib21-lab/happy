@@ -61,6 +61,26 @@ namespace InternetCafeMP
         /// <summary>Хеши параметров, реально присутствующих в AnimatorController клона.</summary>
         private readonly HashSet<int> _animatorParams = new HashSet<int>();
 
+        /// <summary>Клон уже в цели: интерполяция пропускается до следующего пакета (нет нативных обращений к transform каждый кадр).</summary>
+        private bool _settled;
+
+        /// <summary>Таймер периодической проверки «не сдвинут ли клон внешними силами», с.</summary>
+        private float _settledCheckTimer;
+
+        /// <summary>Квадрат порога «дошёл до цели» (1 см).</summary>
+        private const float SettleEpsilonSqr = 0.0001f;
+
+        /// <summary>Порог «доворот завершён», градусы.</summary>
+        private const float SettleAngleEpsilon = 0.1f;
+
+        /// <summary>Интервал проверки смещения осевшего клона, с.</summary>
+        private const float SettledCheckInterval = 0.5f;
+
+        // Последние значения, переданные в Animator: повторно не пишем.
+        private float _lastAnimatorSpeed = -1f;
+        private bool _lastAnimatorWalking;
+        private bool _lastAnimatorSitting;
+
         /// <summary>NetId NPC (выдаёт хост).</summary>
         public uint NetId { get; }
 
@@ -164,6 +184,7 @@ namespace InternetCafeMP
             TargetYaw = packet.Yaw;
             PathTarget = packet.TargetPos;
             SpeedMps = packet.Speed / 10f;
+            _settled = false;
 
             if (State != packet.State)
             {
@@ -209,10 +230,49 @@ namespace InternetCafeMP
                 return;
             }
 
-            float t = 1f - Mathf.Exp(-Mathf.Max(0.01f, interpolationSpeed) * deltaTime);
-            Transform.position = Vector3.Lerp(Transform.position, TargetPosition, t);
-            Transform.rotation = Quaternion.Slerp(Transform.rotation, Quaternion.Euler(0f, TargetYaw, 0f), t);
             PushAnimator();
+
+            if (_settled)
+            {
+                // Стоим на месте: раз в SettledCheckInterval убеждаемся, что клон не сдвинулся (физика/сцена).
+                _settledCheckTimer += deltaTime;
+                if (_settledCheckTimer < SettledCheckInterval)
+                {
+                    return;
+                }
+
+                _settledCheckTimer = 0f;
+                if (IsAtTarget())
+                {
+                    return;
+                }
+
+                _settled = false;
+            }
+
+            float t = 1f - Mathf.Exp(-Mathf.Max(0.01f, interpolationSpeed) * deltaTime);
+            Vector3 position = Vector3.Lerp(Transform.position, TargetPosition, t);
+            Quaternion targetRotation = Quaternion.Euler(0f, TargetYaw, 0f);
+            Quaternion rotation = Quaternion.Slerp(Transform.rotation, targetRotation, t);
+            Transform.SetPositionAndRotation(position, rotation);
+
+            if ((position - TargetPosition).sqrMagnitude < SettleEpsilonSqr
+                && Mathf.Abs(Mathf.DeltaAngle(rotation.eulerAngles.y, TargetYaw)) < SettleAngleEpsilon)
+            {
+                Transform.SetPositionAndRotation(TargetPosition, targetRotation);
+                _settled = true;
+                _settledCheckTimer = 0f;
+            }
+        }
+
+        /// <summary>
+        /// Проверяет, находится ли клон точно в цели (позиция и поворот).
+        /// </summary>
+        /// <returns>true, если в цели.</returns>
+        private bool IsAtTarget()
+        {
+            return (Transform.position - TargetPosition).sqrMagnitude < SettleEpsilonSqr
+                   && Mathf.Abs(Mathf.DeltaAngle(Transform.eulerAngles.y, TargetYaw)) < SettleAngleEpsilon;
         }
 
         /// <summary>
@@ -225,18 +285,23 @@ namespace InternetCafeMP
                 return;
             }
 
-            if (_animatorParams.Contains(SpeedHash))
+            // Пишем в Animator только изменившиеся параметры (вместо 3 нативных вызовов на кадр на каждого NPC).
+            bool walking = SpeedMps > 0.3f;
+            if (SpeedMps != _lastAnimatorSpeed && _animatorParams.Contains(SpeedHash))
             {
+                _lastAnimatorSpeed = SpeedMps;
                 Animator.SetFloat(SpeedHash, SpeedMps);
             }
 
-            if (_animatorParams.Contains(IsWalkingHash))
+            if (walking != _lastAnimatorWalking && _animatorParams.Contains(IsWalkingHash))
             {
-                Animator.SetBool(IsWalkingHash, SpeedMps > 0.3f);
+                _lastAnimatorWalking = walking;
+                Animator.SetBool(IsWalkingHash, walking);
             }
 
-            if (_animatorParams.Contains(IsSittingHash))
+            if (IsSeated != _lastAnimatorSitting && _animatorParams.Contains(IsSittingHash))
             {
+                _lastAnimatorSitting = IsSeated;
                 Animator.SetBool(IsSittingHash, IsSeated);
             }
         }
@@ -996,7 +1061,7 @@ namespace InternetCafeMP
         /// </summary>
         private void DestroyLocalNpcDuplicates()
         {
-            Component[] all = NpcGameBridge.FindAllNpcs();
+            List<Component> all = NpcGameBridge.FindAllNpcs();
             foreach (Component npc in all)
             {
                 if (npc == null)
@@ -1136,8 +1201,8 @@ namespace InternetCafeMP
                 return;
             }
 
-            Component[] all = NpcGameBridge.FindAllNpcs();
-            if (all.Length == 0 && _hostNpcs.Count == 0)
+            List<Component> all = NpcGameBridge.FindAllNpcs();
+            if (all.Count == 0 && _hostNpcs.Count == 0)
             {
                 return;
             }
@@ -1826,26 +1891,35 @@ namespace InternetCafeMP
         /// Все активные NPC в сцене (включая клоны — фильтрация на стороне вызывающего).
         /// </summary>
         /// <returns>Массив компонентов NPC.</returns>
-        public static Component[] FindAllNpcs()
+        /// <summary>Переиспользуемый буфер FindAllNpcs (метод вызывается раз в секунду; массив от Unity всё равно новый). Вызывающие не сохраняют ссылку.</summary>
+        private static readonly List<Component> AllNpcsBuffer = new List<Component>(64);
+
+        /// <summary>
+        /// Все активные NPC в сцене (включая клоны — фильтрация на стороне вызывающего).
+        /// Возвращается переиспользуемый буфер: он действителен до следующего вызова, менять/сохранять его нельзя
+        /// (так избавляемся от List + ToArray + Component[] на каждый вызов — FindObjectsOfType и так аллоцирует свой массив).
+        /// </summary>
+        /// <returns>Компоненты NPC (пустой список, если тип NPC не найден).</returns>
+        public static List<Component> FindAllNpcs()
         {
             Type npcType = NpcType;
+            AllNpcsBuffer.Clear();
             if (npcType == null)
             {
-                return new Component[0];
+                return AllNpcsBuffer;
             }
 
             UnityEngine.Object[] found = UnityEngine.Object.FindObjectsOfType(npcType);
-            List<Component> result = new List<Component>(found.Length);
             foreach (UnityEngine.Object item in found)
             {
                 Component component = item as Component;
                 if (component != null)
                 {
-                    result.Add(component);
+                    AllNpcsBuffer.Add(component);
                 }
             }
 
-            return result.ToArray();
+            return AllNpcsBuffer;
         }
 
         /// <summary>
@@ -1966,7 +2040,14 @@ namespace InternetCafeMP
                     return false;
                 }
 
-                state = MapStateName(value.ToString());
+                byte mapped;
+                if (!accessors.StateValueCache.TryGetValue(value, out mapped))
+                {
+                    mapped = MapStateName(value.ToString());
+                    accessors.StateValueCache[value] = mapped;
+                }
+
+                state = mapped;
                 return true;
             }
             catch (Exception ex)
@@ -1993,15 +2074,13 @@ namespace InternetCafeMP
 
             try
             {
-                Type agentType = agent.GetType();
-                PropertyInfo hasPath = AccessTools.Property(agentType, "hasPath");
-                if (hasPath != null && !(bool)hasPath.GetValue(agent, null))
+                AgentAccessors accessors = GetAgentAccessors(agent.GetType());
+                if (accessors.HasPath != null && !(bool)accessors.HasPath.GetValue(agent, null))
                 {
                     return position;
                 }
 
-                PropertyInfo destination = AccessTools.Property(agentType, "destination");
-                object value = destination != null ? destination.GetValue(agent, null) : null;
+                object value = accessors.Destination != null ? accessors.Destination.GetValue(agent, null) : null;
                 if (value is Vector3)
                 {
                     Vector3 target = (Vector3)value;
@@ -2207,7 +2286,25 @@ namespace InternetCafeMP
             public FieldInfo StateField;
             public PropertyInfo StateProperty;
             public PropertyInfo SeatedProperty;
+
+            /// <summary>Кэш «boxed-значение состояния → NpcState»: ToString()/разбор имени только при первом появлении значения.</summary>
+            public readonly Dictionary<object, byte> StateValueCache = new Dictionary<object, byte>();
         }
+
+        /// <summary>Кэш свойств NavMeshAgent по типу агента (hasPath/destination).</summary>
+        private sealed class AgentAccessors
+        {
+            public PropertyInfo HasPath;
+            public PropertyInfo Destination;
+        }
+
+        private static readonly Dictionary<Type, AgentAccessors> AgentAccessorCache = new Dictionary<Type, AgentAccessors>();
+
+        /// <summary>Разрешённый тип UnityEngine.AI.NavMeshAgent (иначе null — тогда поиск перебором компонентов).</summary>
+        private static Type _navMeshAgentType;
+
+        /// <summary>Флаг: тип NavMeshAgent уже искали (положительно или отрицательно).</summary>
+        private static bool _navMeshAgentTypeResolved;
 
         /// <summary>
         /// Возвращает (и кэширует) дескрипторы членов состояния для типа NPC.
@@ -2340,6 +2437,14 @@ namespace InternetCafeMP
                 return null;
             }
 
+            Type agentType = GetNavMeshAgentType();
+            if (agentType != null)
+            {
+                // Без аллокаций: один нативный вызов вместо GetComponents<Component>() (массив на каждый вызов).
+                return transform.GetComponent(agentType);
+            }
+
+            // Тип не разрешён (необычная сборка Unity) — старый путь с перебором.
             foreach (Component component in transform.GetComponents<Component>())
             {
                 if (component != null && IsNavMeshAgentType(component.GetType()))
@@ -2356,6 +2461,64 @@ namespace InternetCafeMP
         /// </summary>
         /// <param name="type">Тип компонента.</param>
         /// <returns>true, если это NavMeshAgent.</returns>
+        /// <summary>
+        /// Тип NavMeshAgent (UnityEngine.AI или UnityEngine) — разрешается один раз.
+        /// </summary>
+        /// <returns>Тип или null.</returns>
+        private static Type GetNavMeshAgentType()
+        {
+            if (_navMeshAgentTypeResolved)
+            {
+                return _navMeshAgentType;
+            }
+
+            _navMeshAgentTypeResolved = true;
+            foreach (Type candidate in AllTypes)
+            {
+                if (candidate != null && candidate.FullName == NavMeshAgentFullName)
+                {
+                    _navMeshAgentType = candidate;
+                    break;
+                }
+            }
+
+            if (_navMeshAgentType == null)
+            {
+                _navMeshAgentType = Type.GetType("UnityEngine.AI.NavMeshAgent, UnityEngine.AIModule")
+                                   ?? Type.GetType("UnityEngine.AI.NavMeshAgent, UnityEngine");
+            }
+
+            return _navMeshAgentType;
+        }
+
+        /// <summary>
+        /// Кэширует hasPath/destination для типа NavMeshAgent (иначе AccessTools.Property на каждом тике каждого NPC).
+        /// </summary>
+        /// <param name="agentType">Тип агента.</param>
+        /// <returns>Акцессоры (поля могут быть null).</returns>
+        private static AgentAccessors GetAgentAccessors(Type agentType)
+        {
+            AgentAccessors accessors;
+            if (AgentAccessorCache.TryGetValue(agentType, out accessors))
+            {
+                return accessors;
+            }
+
+            accessors = new AgentAccessors();
+            try
+            {
+                accessors.HasPath = AccessTools.Property(agentType, "hasPath");
+                accessors.Destination = AccessTools.Property(agentType, "destination");
+            }
+            catch (Exception)
+            {
+                // доступ к свойствам не критичен: цель = текущая позиция
+            }
+
+            AgentAccessorCache[agentType] = accessors;
+            return accessors;
+        }
+
         private static bool IsNavMeshAgentType(Type type)
         {
             for (Type current = type; current != null; current = current.BaseType)

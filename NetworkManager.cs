@@ -147,11 +147,17 @@ namespace InternetCafeMP
             }
 
             /// <summary>
-            /// WriteNet: уровень → метод BepInEx.
+            /// WriteNet: уровень → метод BepInEx. Trace форматируется только при включённом Debug
+            /// (LiteNetLib вызывает WriteNet часто; string.Format «впустую» — лишний мусор для GC).
             /// </summary>
             public void WriteNet(NetLogLevel level, string str, params object[] args)
             {
                 if (_log == null)
+                {
+                    return;
+                }
+
+                if (level == NetLogLevel.Trace && !ModLog.DebugEnabled)
                 {
                     return;
                 }
@@ -164,6 +170,10 @@ namespace InternetCafeMP
                 else if (level == NetLogLevel.Warning)
                 {
                     _log.LogWarning(message);
+                }
+                else if (level == NetLogLevel.Info)
+                {
+                    _log.LogInfo(message);
                 }
                 else
                 {
@@ -295,8 +305,8 @@ namespace InternetCafeMP
                 return false;
             }
 
-            bool sent = ServerPeer.Send(writer, method);
-            _logger.LogDebug($"[NetworkManager] C->S отправлен пакет ({writer.Length} б, {method}).");
+            bool sent = ServerPeer.TrySend(writer, method); // NetPeer.Send возвращает void (LiteNetLib 1.3.5)
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[NetworkManager] C->S отправлен пакет ({writer.Length} б, {method}).");
             return sent;
         }
 
@@ -329,7 +339,7 @@ namespace InternetCafeMP
                 }
             }
 
-            _logger.LogDebug($"[NetworkManager] S->C broadcast ({writer.Length} б, {method}) -> {sentCount} пиров.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[NetworkManager] S->C broadcast ({writer.Length} б, {method}) -> {sentCount} пиров.");
         }
 
         /// <summary>
@@ -354,7 +364,7 @@ namespace InternetCafeMP
             }
 
             bool sent = peer.TrySend(writer, method);
-            _logger.LogDebug($"[NetworkManager] Пакет ({writer.Length} б, {method}) -> {peer.GetEndPointString()} sent={sent}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[NetworkManager] Пакет ({writer.Length} б, {method}) -> {peer.GetEndPointString()} sent={sent}.");
             return sent;
         }
 
@@ -393,7 +403,7 @@ namespace InternetCafeMP
                 }
             }
 
-            _logger.LogDebug($"[NetworkManager] S->C relay ({writer.Length} б, {method}) -> {sentCount} пиров (кроме {exclude.GetEndPointString()}).");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[NetworkManager] S->C relay ({writer.Length} б, {method}) -> {sentCount} пиров (кроме {exclude.GetEndPointString()}).");
         }
 
         /// <summary>
@@ -636,7 +646,7 @@ namespace InternetCafeMP
                 return;
             }
 
-            _logger.LogDebug($"[NetworkManager] Получен пакет от {peer.GetEndPointString()} ({data.Length} б, {method}).");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[NetworkManager] Получен пакет от {peer.GetEndPointString()} ({data.Length} б, {method}).");
             NetDataReader reader = new NetDataReader(data);
             RoutePacket(peer, reader);
         }

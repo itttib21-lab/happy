@@ -370,7 +370,7 @@ LogLevels = All          ;; по умолчанию: Fatal, Error, Warning, Mess
 Для консольного окна: `[Logging.Console] Enabled = true` (и `AppendLog = false`, чтобы не дублировать).
 
 ### 6.3 Встроенный лог LiteNetLib
-LiteNetLib пишет внутренние события (отказы в подключении, таймауты, ошибки сокетов) через `NetDebug.Logger` (интерфейс `INetLogger`, 1.3.5). **В v0.1.2 это уже встроено** — вложенный класс `NetworkManager.LiteNetLogger` (префикс `[LiteNetLib]`, уровни Error/Warning → в лог как есть, Trace/Info → Debug). Отдельно ничего добавлять не нужно; ниже — как это сделано (для справки):
+LiteNetLib пишет внутренние события (отказы в подключении, таймауты, ошибки сокетов) через `NetDebug.Logger` (интерфейс `INetLogger`, 1.3.5). **Уже встроено** — вложенный класс `NetworkManager.LiteNetLogger` (префикс `[LiteNetLib]`: Error/Warning → в лог как есть, Info → `LogInfo`, Trace → только при включённом Debug). Отдельно ничего добавлять не нужно; ниже — как это сделано (для справки):
 
 ```csharp
 // NetworkManager(ModConfig config, ManualLogSource logger) — после присвоения _logger:
@@ -437,7 +437,30 @@ private sealed class LiteNetLogger : INetLogger
 * **Производительность** при >3 клиентах и на плохом канале не тестировалась.
 * **Авто-поиск вместо плейсхолдеров**: классы игры (игрок, мебель, ПК, магазин, сохранение) определяются во время выполнения по именам-кандидатам и подстрокам (§0.2). Части, где класс не найден, работают на заглушках (кубы вместо мебели, капсула вместо модели, нет блокировки сейва) — это видно в логе. Время/прогресс кафе и префаб по itemId по-прежнему требуют DnSpy.
 
-### 7.2 Roadmap
+### 7.2 Производительность (что сделано в v0.1.3)
+Горячие пути — каждый кадр (`Update`/`OnGUI`), каждый тик (20/10 Гц) и каждый пакет — проверены на аллокации и лишние нативные вызовы:
+
+| Где | Было | Стало |
+|---|---|---|
+| `PlayerSyncHandler.SendLocalTransformTick` | 20 пакетов/с всегда, даже стоя на месте | Отправка только при смещении ≥ 0.1 м или повороте ≥ 1°; стоя — heartbeat 1 раз/с (`TransformHeartbeatSeconds`). `Sync/TransformSendRate` теперь — верхняя граница, а не константа трафика |
+| `PlayerSyncHandler.SendLocalAnimationTick` | Повтор анимации без изменений каждые 0.2 с | Каждые 0.5 с (`AnimationFallbackInterval`) |
+| `NetworkManager`, `PacketRouter` | `$"…"`-строка лога на **каждый** отправленный/принятый пакет (десятки в секунду), даже при выключенном Debug | Строка строится только если Debug реально выводится (`ModLog.DebugEnabled`, вычисляется один раз по слушателям BepInEx) |
+| `NetworkManager.LiteNetLogger` | `string.Format` для всех уровней LiteNetLib | `Trace` пропускается при выключенном Debug, `Info` → `LogInfo` |
+| `NpcGameBridge.FindNavMeshAgent` | `GetComponents<Component>()` — новый массив на каждый тик каждого NPC (200+ массивов/с при 20 NPC) | `GetComponent(typeof(NavMeshAgent))` — без аллокаций (тип разрешается один раз) |
+| `NpcGameBridge.GetTarget` / `TryGetState` | `AccessTools.Property` ×2 на каждый тик; `value.ToString()` + разбор имени на каждый тик | Кэш `hasPath`/`destination` по типу агента; кэш «значение enum → NpcState» по типу NPC (строка создаётся один раз на новое значение) |
+| `NpcGameBridge.FindAllNpcs`, `WorldBridge.FindAllFurniture`, `FindComponentsOfType` | `new List` + `ToArray()` на каждый вызов | Переиспользуемые буферы (`List<Component>`, действителен до следующего вызова) |
+| `RemotePlayer` / `RemoteNpc` интерполяция | `Vector3.Lerp` + `Quaternion.Slerp` + 2 записи в transform каждый кадр, даже когда клон давно в цели | Флаг «осел»: в цели — transform не трогается (проверка смещения раз в 0.5 с), один `SetPositionAndRotation` вместо двух записей |
+| `RemotePlayer` / `RemoteNpc` Animator | До 5 `SetFloat/SetBool` на кадр на каждого клона | Запись только изменившихся параметров |
+| `WorldSyncHandler` клиент: поиск локальных дублей мебели | `FindObjectsOfType` по каждому классу каждую секунду | Каждые 3 с (`ClientReconcileIntervalSeconds`); на хосте сверка осталась 1 с |
+| `UIManager` HUD | Конкатенация строк + `CalcSize` (текстовая расложка IMGUI) 60 раз/с | Кэш строки и размера; пересчёт только при изменении роли/ping/числа игроков (~1 раз/с) |
+| `UIManager` неймплейты | `" [хост]"`-конкатенация + `CalcSize` на каждого игрока каждый кадр | Кэш текста/размера по id игрока; сброс при смене ника/роли хоста |
+| `UIManager.UpdateKnownPlayers` | Сверка списка игроков для журнала каждый кадр | 4 раза/с |
+
+Что сознательно **не** меняли: пакеты остаются классами (один маленький объект на пакет — переделка в `struct` затронула бы весь `PacketRouter`, выигрыш небольшой); `FindObjectsOfType` на хосте (сверка NPC/мебели раз в 1 с) — стоимость нативного обхода сцены приемлема, а реже — значит дольше замечать новые объекты.
+
+Как проверить эффект: `LogLevels = All` не включать (при выключенном Debug логи больше не стоят ничего); в Unity-профилировщике (или `Platform.Profiler` через BepInEx-отладку) смотреть `GC Alloc` в кадре — в покое (все стоят) аллокаций на кадр почти не остаётся, кроме пакетов.
+
+### 7.3 Roadmap
 | Версия | Что |
 |---|---|
 | **v0.2 — Проверка авто-поиска в игре** | Прогнать тест (§5.3) и сверить лог с §0.2: если что-то «не найдено» или найден неверный класс — вписать точные имена из DnSpy (§6.5). Преfabs мебели по itemId (`WorldBridge.GetPrefab`), время/прогресс кафе, голова модели для неймплейта. Чат-окно на IMGUI (`ChatMessage`). |

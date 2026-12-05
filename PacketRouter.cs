@@ -107,7 +107,7 @@ namespace InternetCafeMP
         private void HandleHandshakeRequest(NetPeer sender, NetDataReader reader)
         {
             HandshakeRequestPacket packet = HandshakeRequestPacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] HandshakeRequest от {sender.GetEndPointString()} name={packet.PlayerName}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] HandshakeRequest от {sender.GetEndPointString()} name={packet.PlayerName}.");
             PlayerSyncHandler.OnHandshakeRequest(sender, packet);
         }
 
@@ -117,7 +117,7 @@ namespace InternetCafeMP
         private void HandleHandshakeResponse(NetPeer sender, NetDataReader reader)
         {
             HandshakeResponsePacket packet = HandshakeResponsePacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] HandshakeResponse result={packet.Result}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] HandshakeResponse result={packet.Result}.");
             PlayerSyncHandler.OnHandshakeResponse(sender, packet);
         }
 
@@ -127,7 +127,7 @@ namespace InternetCafeMP
         private void HandlePlayerSpawn(NetPeer sender, NetDataReader reader)
         {
             PlayerSpawnPacket packet = PlayerSpawnPacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] PlayerSpawn id={packet.PlayerId} name={packet.PlayerName}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] PlayerSpawn id={packet.PlayerId} name={packet.PlayerName}.");
             PlayerSyncHandler.OnSpawn(sender, packet);
         }
 
@@ -137,7 +137,7 @@ namespace InternetCafeMP
         private void HandlePlayerDespawn(NetPeer sender, NetDataReader reader)
         {
             PlayerDespawnPacket packet = PlayerDespawnPacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] PlayerDespawn id={packet.PlayerId}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] PlayerDespawn id={packet.PlayerId}.");
             PlayerSyncHandler.OnDespawn(sender, packet);
         }
 
@@ -147,7 +147,7 @@ namespace InternetCafeMP
         private void HandlePlayerTransform(NetPeer sender, NetDataReader reader)
         {
             PlayerTransformPacket packet = PlayerTransformPacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] PlayerTransform id={packet.PlayerId} tick={packet.Tick}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] PlayerTransform id={packet.PlayerId} tick={packet.Tick}.");
             PlayerSyncHandler.OnTransform(sender, packet);
         }
 
@@ -157,7 +157,7 @@ namespace InternetCafeMP
         private void HandlePlayerAnimation(NetPeer sender, NetDataReader reader)
         {
             PlayerAnimationPacket packet = PlayerAnimationPacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] PlayerAnimation id={packet.PlayerId} state={packet.AnimState}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] PlayerAnimation id={packet.PlayerId} state={packet.AnimState}.");
             PlayerSyncHandler.OnAnimation(sender, packet);
         }
 
@@ -167,7 +167,7 @@ namespace InternetCafeMP
         private void HandlePlayerState(NetPeer sender, NetDataReader reader)
         {
             PlayerStatePacket packet = PlayerStatePacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] PlayerState id={packet.PlayerId} action={packet.ActionType}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] PlayerState id={packet.PlayerId} action={packet.ActionType}.");
             PlayerSyncHandler.OnState(sender, packet);
         }
 
@@ -177,7 +177,7 @@ namespace InternetCafeMP
         private void HandleNpcSpawn(NetPeer sender, NetDataReader reader)
         {
             NpcSpawnPacket packet = NpcSpawnPacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] NpcSpawn netId={packet.NpcNetId}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] NpcSpawn netId={packet.NpcNetId}.");
             NpcSyncHandler.OnSpawn(sender, packet);
         }
 
@@ -187,7 +187,7 @@ namespace InternetCafeMP
         private void HandleNpcTransform(NetPeer sender, NetDataReader reader)
         {
             NpcTransformPacket packet = NpcTransformPacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] NpcTransform netId={packet.NpcNetId} tick={packet.Tick}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] NpcTransform netId={packet.NpcNetId} tick={packet.Tick}.");
             NpcSyncHandler.OnTransform(sender, packet);
         }
 
@@ -197,7 +197,7 @@ namespace InternetCafeMP
         private void HandleNpcStateChange(NetPeer sender, NetDataReader reader)
         {
             NpcStateChangePacket packet = NpcStateChangePacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] NpcStateChange netId={packet.NpcNetId} state={packet.NewState}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] NpcStateChange netId={packet.NpcNetId} state={packet.NewState}.");
             NpcSyncHandler.OnStateChange(sender, packet);
         }
 
@@ -207,7 +207,7 @@ namespace InternetCafeMP
         private void HandleNpcDespawn(NetPeer sender, NetDataReader reader)
         {
             NpcDespawnPacket packet = NpcDespawnPacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] NpcDespawn netId={packet.NpcNetId}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] NpcDespawn netId={packet.NpcNetId}.");
             NpcSyncHandler.OnDespawn(sender, packet);
         }
 
@@ -217,7 +217,7 @@ namespace InternetCafeMP
         private void HandleEconomyChange(NetPeer sender, NetDataReader reader)
         {
             EconomyChangePacket packet = EconomyChangePacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] EconomyChange balance={packet.NewBalance} delta={packet.Delta}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] EconomyChange balance={packet.NewBalance} delta={packet.Delta}.");
             EconomySyncHandler.OnChange(sender, packet);
         }
 
@@ -227,7 +227,7 @@ namespace InternetCafeMP
         private void HandleEconomyRequest(NetPeer sender, NetDataReader reader)
         {
             EconomyRequestPacket packet = EconomyRequestPacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] EconomyRequest request={packet.RequestId} type={packet.RequestType} item={packet.ItemId}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] EconomyRequest request={packet.RequestId} type={packet.RequestType} item={packet.ItemId}.");
             EconomySyncHandler.OnRequest(sender, packet);
         }
 
@@ -237,7 +237,7 @@ namespace InternetCafeMP
         private void HandleEconomySnapshot(NetPeer sender, NetDataReader reader)
         {
             EconomySnapshotPacket packet = EconomySnapshotPacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] EconomySnapshot balance={packet.Balance}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] EconomySnapshot balance={packet.Balance}.");
             EconomySyncHandler.OnSnapshot(sender, packet);
         }
 
@@ -247,7 +247,7 @@ namespace InternetCafeMP
         private void HandleFurniturePlace(NetPeer sender, NetDataReader reader)
         {
             FurniturePlacePacket packet = FurniturePlacePacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] FurniturePlace netId={packet.FurnitureNetId}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] FurniturePlace netId={packet.FurnitureNetId}.");
             WorldSyncHandler.OnFurniturePlace(sender, packet);
         }
 
@@ -257,7 +257,7 @@ namespace InternetCafeMP
         private void HandleFurnitureRemove(NetPeer sender, NetDataReader reader)
         {
             FurnitureRemovePacket packet = FurnitureRemovePacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] FurnitureRemove netId={packet.FurnitureNetId}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] FurnitureRemove netId={packet.FurnitureNetId}.");
             WorldSyncHandler.OnFurnitureRemove(sender, packet);
         }
 
@@ -267,7 +267,7 @@ namespace InternetCafeMP
         private void HandlePcStateChange(NetPeer sender, NetDataReader reader)
         {
             PcStateChangePacket packet = PcStateChangePacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] PcStateChange pc={packet.PcNetId} on={packet.IsOn}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] PcStateChange pc={packet.PcNetId} on={packet.IsOn}.");
             WorldSyncHandler.OnPcStateChange(sender, packet);
         }
 
@@ -277,7 +277,7 @@ namespace InternetCafeMP
         private void HandleWorldSnapshot(NetPeer sender, NetDataReader reader)
         {
             WorldSnapshotPacket packet = WorldSnapshotPacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] WorldSnapshot chunk={packet.ChunkIndex}/{packet.TotalChunks}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] WorldSnapshot chunk={packet.ChunkIndex}/{packet.TotalChunks}.");
             WorldSyncHandler.OnSnapshot(sender, packet);
         }
 
@@ -287,7 +287,7 @@ namespace InternetCafeMP
         private void HandleTimeSync(NetPeer sender, NetDataReader reader)
         {
             TimeSyncPacket packet = TimeSyncPacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] TimeSync day={packet.Day} time={packet.TimeOfDay}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] TimeSync day={packet.Day} time={packet.TimeOfDay}.");
             WorldSyncHandler.OnTimeSync(sender, packet);
         }
 
@@ -297,7 +297,7 @@ namespace InternetCafeMP
         private void HandleChatMessage(NetPeer sender, NetDataReader reader)
         {
             ChatMessagePacket packet = ChatMessagePacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] ChatMessage from={packet.SenderName}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] ChatMessage from={packet.SenderName}.");
             PlayerSyncHandler.OnChatMessage(sender, packet);
         }
 
@@ -307,7 +307,7 @@ namespace InternetCafeMP
         private void HandlePing(NetPeer sender, NetDataReader reader)
         {
             PingPacket packet = PingPacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] Ping seq={packet.Sequence}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] Ping seq={packet.Sequence}.");
             PlayerSyncHandler.OnPing(sender, packet);
         }
 
@@ -317,7 +317,7 @@ namespace InternetCafeMP
         private void HandlePong(NetPeer sender, NetDataReader reader)
         {
             PongPacket packet = PongPacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] Pong seq={packet.EchoSequence}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] Pong seq={packet.EchoSequence}.");
             PlayerSyncHandler.OnPong(sender, packet);
         }
 
@@ -327,7 +327,7 @@ namespace InternetCafeMP
         private void HandleDisconnect(NetPeer sender, NetDataReader reader)
         {
             DisconnectPacket packet = DisconnectPacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] Disconnect id={packet.PlayerId} reason={packet.Reason}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] Disconnect id={packet.PlayerId} reason={packet.Reason}.");
             PlayerSyncHandler.OnDisconnect(sender, packet);
         }
 
@@ -337,7 +337,7 @@ namespace InternetCafeMP
         private void HandleEconomyResponse(NetPeer sender, NetDataReader reader)
         {
             EconomyResponsePacket packet = EconomyResponsePacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] EconomyResponse request={packet.RequestId} result={packet.Result} balance={packet.Balance}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] EconomyResponse request={packet.RequestId} result={packet.Result} balance={packet.Balance}.");
             EconomySyncHandler.OnResponse(sender, packet);
         }
 
@@ -347,7 +347,7 @@ namespace InternetCafeMP
         private void HandleCafeProgress(NetPeer sender, NetDataReader reader)
         {
             CafeProgressPacket packet = CafeProgressPacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] CafeProgress level={packet.CafeLevel} reputation={packet.Reputation}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] CafeProgress level={packet.CafeLevel} reputation={packet.Reputation}.");
             WorldSyncHandler.OnCafeProgress(sender, packet);
         }
 
@@ -357,7 +357,7 @@ namespace InternetCafeMP
         private void HandleHostMigration(NetPeer sender, NetDataReader reader)
         {
             HostMigrationPacket packet = HostMigrationPacket.Deserialize(reader);
-            _logger.LogDebug($"[PacketRouter] HostMigration newHost={packet.NewHostPlayerId}.");
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] HostMigration newHost={packet.NewHostPlayerId}.");
             WorldSyncHandler.OnHostMigration(sender, packet);
         }
     }

@@ -227,8 +227,14 @@ namespace InternetCafeMP
     /// </summary>
     public class WorldSyncHandler : MonoBehaviour
     {
-        /// <summary>Интервал сверки реестра мебели/ПК/прогресса (хост) и поиска локальных дублей (клиент), с.</summary>
+        /// <summary>Интервал сверки реестра мебели/ПК/прогресса (хост), с.</summary>
         public const float ReconcileIntervalSeconds = 1f;
+
+        /// <summary>
+        /// Интервал поиска локальных дублей мебели на клиенте, с. Каждый проход — FindObjectsOfType по каждому известному классу
+        /// (нативный обход сцены), поэтому реже, чем на хосте: 3 с достаточно — дубликаты появляются только при загрузке сохранения.
+        /// </summary>
+        public const float ClientReconcileIntervalSeconds = 3f;
 
         /// <summary>Период TimeSync (Блок 1: 1 Гц), с.</summary>
         public const float TimeSyncIntervalSeconds = 1f;
@@ -719,7 +725,7 @@ namespace InternetCafeMP
                 return;
             }
 
-            Component[] all = WorldBridge.FindAllFurniture();
+            List<Component> all = WorldBridge.FindAllFurniture();
             _seenIds.Clear();
             foreach (Component component in all)
             {
@@ -1544,7 +1550,7 @@ namespace InternetCafeMP
             }
 
             _reconcileAccumulator += deltaTime;
-            if (_reconcileAccumulator >= ReconcileIntervalSeconds)
+            if (_reconcileAccumulator >= ClientReconcileIntervalSeconds)
             {
                 _reconcileAccumulator = 0f;
                 DestroyLocalFurnitureDuplicates();
@@ -1579,9 +1585,9 @@ namespace InternetCafeMP
         /// </summary>
         /// <param name="type">Класс мебели.</param>
         /// <param name="prefound">Уже найденные компоненты (или null — поиск здесь).</param>
-        private void DestroyLocalOfComponentType(Type type, Component[] prefound)
+        private void DestroyLocalOfComponentType(Type type, List<Component> prefound)
         {
-            Component[] all = prefound ?? FindComponentsOfType(type);
+            List<Component> all = prefound ?? FindComponentsOfType(type);
             foreach (Component component in all)
             {
                 if (component == null || component.GetComponentInParent<RemotePlayer>() != null)
@@ -1601,28 +1607,31 @@ namespace InternetCafeMP
             }
         }
 
+        /// <summary>Переиспользуемый буфер FindComponentsOfType (результат действителен до следующего вызова).</summary>
+        private static readonly List<Component> ComponentsOfTypeBuffer = new List<Component>(32);
+
         /// <summary>
-        /// Все активные компоненты типа в сцене.
+        /// Все активные компоненты типа в сцене. Возвращается переиспользуаемый буфер — действителен до следующего вызова.
         /// </summary>
-        private static Component[] FindComponentsOfType(Type type)
+        private static List<Component> FindComponentsOfType(Type type)
         {
+            ComponentsOfTypeBuffer.Clear();
             if (type == null)
             {
-                return new Component[0];
+                return ComponentsOfTypeBuffer;
             }
 
             UnityEngine.Object[] found = UnityEngine.Object.FindObjectsOfType(type);
-            List<Component> result = new List<Component>(found.Length);
             foreach (UnityEngine.Object item in found)
             {
                 Component component = item as Component;
                 if (component != null)
                 {
-                    result.Add(component);
+                    ComponentsOfTypeBuffer.Add(component);
                 }
             }
 
-            return result.ToArray();
+            return ComponentsOfTypeBuffer;
         }
 
         // ------------------------------------------------------------------
@@ -2141,26 +2150,34 @@ namespace InternetCafeMP
         /// Все активные объекты мебели в сцене.
         /// </summary>
         /// <returns>Компоненты мебели.</returns>
-        public static Component[] FindAllFurniture()
+        /// <summary>Переиспользуемый буфер FindAllFurniture (результат действителен до следующего вызова).</summary>
+        private static readonly List<Component> AllFurnitureBuffer = new List<Component>(64);
+
+        /// <summary>
+        /// Все активные компоненты мебели в сцене (включая клоны — фильтрует вызывающий).
+        /// Возвращается переиспользуемый буфер: не сохранять ссылку, действителен до следующего вызова.
+        /// </summary>
+        /// <returns>Компоненты мебели (пустой список, если класс мебели не найден).</returns>
+        public static List<Component> FindAllFurniture()
         {
+            AllFurnitureBuffer.Clear();
             Type type = FurnitureType;
             if (type == null)
             {
-                return new Component[0];
+                return AllFurnitureBuffer;
             }
 
             UnityEngine.Object[] found = UnityEngine.Object.FindObjectsOfType(type);
-            List<Component> result = new List<Component>(found.Length);
             foreach (UnityEngine.Object item in found)
             {
                 Component component = item as Component;
                 if (component != null)
                 {
-                    result.Add(component);
+                    AllFurnitureBuffer.Add(component);
                 }
             }
 
-            return result.ToArray();
+            return AllFurnitureBuffer;
         }
 
         /// <summary>

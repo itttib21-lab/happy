@@ -89,7 +89,17 @@ namespace InternetCafeMP
         private const float RunThreshold = 3.2f;
 
         /// <summary>Интервал fallback-отправки анимации (5 Гц), если состояние не изменилось.</summary>
-        private const float AnimationFallbackInterval = 0.2f;
+        /// <summary>Интервал повторной отправки анимации без изменений (Sequenced-пакеты могут теряться).</summary>
+        private const float AnimationFallbackInterval = 0.5f;
+
+        /// <summary>Порог смещения для отправки трансформации (м); равно кванту позиции (0.1 м) — меньше нет смысла.</summary>
+        private const float TransformMoveThreshold = 0.1f;
+
+        /// <summary>Порог поворота для отправки трансформации (градусы).</summary>
+        private const float TransformYawThreshold = 1f;
+
+        /// <summary>Если игрок стоит, трансформация всё равно шлётся раз в столько секунд (heartbeat для поздних подключений/потерь).</summary>
+        private const float TransformHeartbeatSeconds = 1f;
 
         /// <summary>Минимальное изменение скорости (в десятых м/с), при котором анимация отправляется сразу.</summary>
         private const int AnimationSpeedDelta = 2;
@@ -321,6 +331,18 @@ namespace InternetCafeMP
 
         /// <summary>Накопитель времени отправки трансформации.</summary>
         private float _transformAccumulator;
+
+        /// <summary>Последняя отправленная позиция (сырая, до квантования) — для «слать только при изменении».</summary>
+        private Vector3 _lastSentPosition;
+
+        /// <summary>Последний отправленный yaw.</summary>
+        private float _lastSentYaw;
+
+        /// <summary>Отправлялась ли трансформация в этой сессии (первая — всегда).</summary>
+        private bool _hasSentTransform;
+
+        /// <summary>Время без изменений трансформации (с).</summary>
+        private float _transformIdleSeconds;
 
         /// <summary>Накопитель времени fallback-отправки анимации.</summary>
         private float _animationAccumulator;
@@ -1256,9 +1278,26 @@ namespace InternetCafeMP
                 return;
             }
 
-            _tick++;
             Vector3 position = local.position;
             float yaw = local.eulerAngles.y;
+
+            // Слаём только при реальном изменении; стоя на месте — heartbeat раз в TransformHeartbeatSeconds.
+            bool moved = !_hasSentTransform || (position - _lastSentPosition).sqrMagnitude >= TransformMoveThreshold * TransformMoveThreshold;
+            bool turned = !_hasSentTransform || Mathf.Abs(Mathf.DeltaAngle(_lastSentYaw, yaw)) >= TransformYawThreshold;
+            if (!moved && !turned)
+            {
+                _transformIdleSeconds += _sendInterval;
+                if (_transformIdleSeconds < TransformHeartbeatSeconds)
+                {
+                    return;
+                }
+            }
+
+            _transformIdleSeconds = 0f;
+            _lastSentPosition = position;
+            _lastSentYaw = yaw;
+            _hasSentTransform = true;
+            _tick++;
 
             _writer.Reset();
             if (net.Role == NetworkRole.Client)
@@ -1427,6 +1466,8 @@ namespace InternetCafeMP
             _animationAccumulator = 0f;
             _pingAccumulator = 0f;
             _reconcileAccumulator = 0f;
+            _hasSentTransform = false;
+            _transformIdleSeconds = 0f;
             _lastSentAnimState = 255;
             _localIsSitting = false;
             _localSittingTargetId = 0;

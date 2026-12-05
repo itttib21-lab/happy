@@ -403,6 +403,35 @@ namespace InternetCafeMP
         private readonly ModLobbyWindow _lobby;
         private readonly Dictionary<ushort, string> _knownPlayers = new Dictionary<ushort, string>();
         private readonly List<ushort> _removedPlayerIds = new List<ushort>();
+
+        /// <summary>Интервал UpdateKnownPlayers (сверка списка игроков для журнала), с: каждый кадр не нужно.</summary>
+        private const float KnownPlayersRefreshSeconds = 0.25f;
+
+        /// <summary>Время следующей сверки списка игроков (unscaledTime).</summary>
+        private float _knownPlayersRefreshAt;
+
+        /// <summary>Кэш текста неймплейта по id игрока: строка и её размер (CalcSize — текстовая раскладка IMGUI, каждый кадр дорого).</summary>
+        private sealed class NameplateCache
+        {
+            public string Name = string.Empty;
+            public bool IsHost;
+            public string Text = string.Empty;
+            public Vector2 Size;
+        }
+
+        private readonly Dictionary<ushort, NameplateCache> _nameplateCache = new Dictionary<ushort, NameplateCache>();
+
+        // Кэш HUD-строки: пересобирается только при изменении роли/ping/числа игроков (ping меняется раз в секунду), а не каждый кадр.
+        private string _hudText = string.Empty;
+        private Vector2 _hudTextSize;
+        private NetworkRole _hudRole = (NetworkRole)(-1);
+        private int _hudPingMs = -1;
+        private int _hudPlayers = -1;
+        private int _hudMaxPlayers = -1;
+        private bool _hudServerPeerNull;
+
+        /// <summary>Кэш «размера» статической строки при Role == None.</summary>
+        private static readonly GUIContent IdleHudContent = new GUIContent("Internet Cafe MP  —  F10: меню");
         private readonly GUIContent _hudContent = new GUIContent();
 
         private bool _disposed;
@@ -630,7 +659,12 @@ namespace InternetCafeMP
                 }
             }
 
-            UpdateKnownPlayers();
+            if (Time.unscaledTime >= _knownPlayersRefreshAt)
+            {
+                _knownPlayersRefreshAt = Time.unscaledTime + KnownPlayersRefreshSeconds;
+                UpdateKnownPlayers();
+            }
+
             UpdateConnectWatchdog();
         }
 
@@ -900,6 +934,11 @@ namespace InternetCafeMP
                     _knownPlayers.Clear();
                 }
 
+                if (_nameplateCache.Count > 0)
+                {
+                    _nameplateCache.Clear();
+                }
+
                 return;
             }
 
@@ -941,6 +980,7 @@ namespace InternetCafeMP
             {
                 AppendLog($"Вышел: игрок «{_knownPlayers[playerId]}» (id={playerId}).");
                 _knownPlayers.Remove(playerId);
+                _nameplateCache.Remove(playerId);
             }
         }
 
@@ -1044,30 +1084,39 @@ namespace InternetCafeMP
         /// </summary>
         private void DrawHud()
         {
-            if (_net.Role == NetworkRole.None)
+            NetworkRole role = _net.Role;
+            bool serverPeerNull = _net.ServerPeer == null;
+            int pingMs = PingMs;
+            int players = PlayerCount;
+            int maxPlayers = MaxPlayers;
+            bool connected = IsConnected;
+
+            // Пересобираем строку и её размер только когда входные данные изменились (обычно ~1 раз/с из-за ping).
+            bool dirty = role != _hudRole || pingMs != _hudPingMs || players != _hudPlayers || maxPlayers != _hudMaxPlayers
+                         || serverPeerNull != _hudServerPeerNull;
+            if (dirty)
             {
-                _hudContent.text = "Internet Cafe MP  —  F10: меню";
-                DrawHudLine(_hudContent.text, false);
-                return;
+                _hudRole = role;
+                _hudPingMs = pingMs;
+                _hudPlayers = players;
+                _hudMaxPlayers = maxPlayers;
+                _hudServerPeerNull = serverPeerNull;
+
+                GUIStyle style = _styles.HudLabel;
+                style.fontStyle = role == NetworkRole.None ? FontStyle.Normal : FontStyle.Bold;
+                _hudText = role == NetworkRole.None
+                    ? IdleHudContent.text
+                    : "MP: " + RoleShortText + " | Ping: " + (connected ? (pingMs > 0 ? pingMs + " ms" : "—") : "...")
+                      + " | Players: " + (connected ? players.ToString() + "/" + maxPlayers : "—/" + maxPlayers);
+                _hudContent.text = _hudText;
+                _hudTextSize = style.CalcSize(_hudContent);
             }
 
-            string players = IsConnected ? PlayerCount + "/" + MaxPlayers : "—/" + MaxPlayers;
-            DrawHudLine("MP: " + RoleShortText + " | Ping: " + (IsConnected ? PingText : "...") + " | Players: " + players, true);
-        }
-
-        /// <summary>
-        /// Рисует одну HUD-строку с тёмной подложкой.
-        /// </summary>
-        /// <param name="text">Текст.</param>
-        /// <param name="bold">Жирным.</param>
-        private void DrawHudLine(string text, bool bold)
-        {
-            GUIStyle style = _styles.HudLabel;
-            style.fontStyle = bold ? FontStyle.Bold : FontStyle.Normal;
-            _hudContent.text = text;
-            Vector2 size = style.CalcSize(_hudContent);
-            Rect rect = new Rect(10f, 10f, size.x + 20f, size.y + 10f);
-            GUI.Label(rect, _hudContent, style);
+            GUIStyle drawStyle = _styles.HudLabel;
+            drawStyle.fontStyle = role == NetworkRole.None ? FontStyle.Normal : FontStyle.Bold;
+            _hudContent.text = _hudText;
+            Rect rect = new Rect(10f, 10f, _hudTextSize.x + 20f, _hudTextSize.y + 10f);
+            GUI.Label(rect, _hudContent, drawStyle);
         }
 
         /// <summary>
@@ -1119,14 +1168,26 @@ namespace InternetCafeMP
                         continue;
                     }
 
-                    string text = string.IsNullOrEmpty(player.PlayerName) ? "Игрок " + pair.Key : player.PlayerName;
-                    if (player.IsHost)
+                    // Текст и его размер кэшируются по игроку: пересчёт только при смене ника/роли хоста.
+                    NameplateCache cache;
+                    if (!_nameplateCache.TryGetValue(pair.Key, out cache))
                     {
-                        text = text + " [хост]";
+                        cache = new NameplateCache();
+                        _nameplateCache[pair.Key] = cache;
                     }
 
-                    _hudContent.text = text;
-                    Vector2 size = style.CalcSize(_hudContent);
+                    string playerName = player.PlayerName ?? string.Empty;
+                    if (cache.Name != playerName || cache.IsHost != player.IsHost)
+                    {
+                        cache.Name = playerName;
+                        cache.IsHost = player.IsHost;
+                        cache.Text = (playerName.Length == 0 ? "Игрок " + pair.Key : playerName) + (player.IsHost ? " [хост]" : string.Empty);
+                        _hudContent.text = cache.Text;
+                        cache.Size = style.CalcSize(_hudContent);
+                    }
+
+                    _hudContent.text = cache.Text;
+                    Vector2 size = cache.Size;
                     float alpha = distance <= NameplateFadeStartDistance
                         ? 1f
                         : Mathf.Clamp01(1f - (distance - NameplateFadeStartDistance) / (NameplateMaxDistance - NameplateFadeStartDistance));
