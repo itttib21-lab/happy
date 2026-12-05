@@ -1,0 +1,15 @@
+# .NET / Visual Studio
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Не коммитим собранные/чужие сборки (BepInEx, UnityEngine, LiteNetLib — ставятся из игры и NuGet)
+**/BepInEx.dll
+**/0Harmony.dll
+**/UnityEngine*.dll
+**/Assembly-CSharp.dll
+**/LiteNetLib.dll
