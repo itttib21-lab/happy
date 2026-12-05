@@ -13,3 +13,7 @@ obj/
 **/UnityEngine*.dll
 **/Assembly-CSharp.dll
 **/LiteNetLib.dll
+
+# Сгенерированный заголовок установщика (build_exe.py создаёт его заново)
+Installer/build/
+__pycache__/

@@ -167,13 +167,20 @@ InternetCafeMP/
     ├── EconomyPatches.cs            ← Harmony: блок денег на клиенте, рассылка на хосте
     ├── FurniturePatches.cs          ← Harmony: блок размещения на клиенте, рассылка на хосте
     └── SavePatches.cs               ← Harmony: блок сохранения на клиенте (Sync/BlockClientSaves)
+└── Installer/
+    ├── InternetCafeMP-Installer.exe ← ГОТОВЫЙ установщик (Windows x64): сам находит игру и ставит BepInEx + мод (§4.5)
+    ├── install.ps1                  ← вся логика установщика (единственный источник; встроен в exe)
+    ├── installer.c                  ← EXE-обёртка: UAC, распаковка скрипта в %TEMP%, запуск PowerShell
+    └── build_exe.py                 ← пересборка exe (встраивает install.ps1 и вызывает zig cc) (§4.6)
 ```
 
-В репозитории файлы лежат плоско (подпапка — только `Patches/`). Это ни на что не влияет: при создании проекта их можно разложить по папкам как выше — `namespace InternetCafeMP` везде один и тот же.
+В репозитории файлы лежат плоско (подпапки — только `Patches/` и `Installer/`). Это ни на что не влияет: при создании проекта их можно разложить по папкам как выше — `namespace InternetCafeMP` везде один и тот же.
 
 ---
 
 ## 4. Сборка DLL и размещение
+
+> **Короткий путь**: соберите DLL один раз (§4.1), положите `InternetCafeMP.dll` и `LiteNetLib.dll` рядом с `Installer\InternetCafeMP-Installer.exe` (или в `Installer\dist\`) и запустите его — он сам найдёт игру, поставит BepInEx, скопирует мод и откроет порт в брандмауэре (§4.5). Ниже — то же самое вручную.
 
 ### 4.1 Сборка
 ```bat
@@ -228,6 +235,44 @@ dotnet build -c Release -p:GameDir="D:\SteamLibrary\steamapps\common\Internet Ca
 | Нет строки «Internet Cafe MP» вообще | DLL не в `plugins`, или BepInEx не тот (IL2CPP-сборка), или `.NET 4.7.2`-сборка не загрузилась | Проверить путь, Mono (§1.2 п.2), `[Error ...]` выше по логу |
 | `FileNotFoundException: LiteNetLib` / `Could not load file or assembly 'LiteNetLib'` | `LiteNetLib.dll` не лежит рядом с модом | Положить `LiteNetLib.dll` в ту же папку |
 | `TypeLoadException`/`MissingMethodException` с упоминанием `LiteNetLib` | На машине другая версия `LiteNetLib.dll` (например, 2.x) | Положить 1.3.5 |
+
+### 4.5 Установка одной кнопкой: `Installer\InternetCafeMP-Installer.exe`
+Что делает (Windows 10/11, x64):
+1. Запрашивает права администратора (UAC) — они нужны для папки Steam и брандмауэра.
+2. **Сам находит игру**: реестр Steam (`SteamPath`) → `steamapps\libraryfolders.vdf` → `appmanifest_1563180.acf` → типовые `steamapps\common\Internet Cafe Simulator 2`, плюс раздел «Удаление программ» для не-Steam копий. Несколько копий — спросит; ничего не нашёл — диалог выбора папки.
+3. Проверяет, что это Unity **Mono** (есть `<Игра>_Data\Managed\Assembly-CSharp.dll`, нет `GameAssembly.dll`) и что стоит .NET Framework 4.7.2+.
+4. Ставит **BepInEx 5.4.23.6 win x64** (скачивает zip с GitHub; уже установлен — не трогает).
+5. Кладёт **LiteNetLib.dll 1.3.5** (из папки установщика / `dist\` / `bin\Release`, иначе из NuGet-пакета) и **InternetCafeMP.dll** (из папки установщика / `dist\` / `bin\Release`, иначе с GitHub Releases) в `BepInEx\plugins\InternetCafeMP\`. Устаревшие копии в корне `plugins` удаляет.
+6. Добавляет правило брандмауэра «InternetCafeMP UDP 7777» (входящий UDP) — то, что в §5.2 делается вручную.
+
+Откуда берётся `InternetCafeMP.dll`: exe **не собирает** мод. Положите рядом с ним результат `dotnet build` (§4.1) — файлы `InternetCafeMP.dll` и `LiteNetLib.dll` из `bin\Release\` (или в `Installer\dist\`). Если запустить `InternetCafeMP-Installer.exe -Build` из папки `Installer\` репозитория, он соберёт мод сам (`dotnet build ..\InternetCafeMP.csproj`), если установлен .NET SDK / VS 2022.
+
+| Ключ | Смысл |
+|---|---|
+| `-GameDir "D:\...\Internet Cafe Simulator 2"` | не искать, а использовать эту папку |
+| `-ModDll <путь>`, `-LiteNetLibDll <путь>`, `-BepInExZip <путь>` | явные пути к файлам (офлайн-установка) |
+| `-NoDownload` | ничего не скачивать |
+| `-NoFirewall` | не трогать брандмауэр (клиентам не нужно) |
+| `-Build` | собрать мод из исходников (`..\InternetCafeMP.csproj`) и поставить результат |
+| `-BackupSaves` | сначала скопировать сохранения игры в `<папка игры>\InternetCafeMP-Backups\<дата>` |
+| `-Force` | переустановить BepInEx |
+| `-Yes` | без вопросов (автоустановка) |
+| `-WhatIf` | показать план, ничего не меняя |
+| `-Uninstall` | удалить мод (`BepInEx\plugins\InternetCafeMP`, правило брандмауэра); с `-RemoveBepInEx` — и BepInEx целиком |
+| `-NoElevate` | не просить UAC (тогда без брандмауэра; запись в `Program Files` может не удаться) |
+
+Коды возврата: `0` OK; `1` ошибка; `2` игра не найдена; `3` ошибка скачивания; `4` не найдена DLL мода; `5` отменено; `6` IL2CPP/не Mono; `7` нужны права администратора.
+
+Что ожидать от Windows: exe без цифровой подписи, поэтому SmartScreen покажет «Windows защитила ваш компьютер» → **Подробнее → Выполнить в любом случае**. Некоторые антивирусы реагируют на «exe, который распаковывает .ps1 в %TEMP% и запускает PowerShell с `-ExecutionPolicy Bypass`» — это и есть механизм установщика, исходники открыты (`Installer\installer.c`, `Installer\install.ps1`). Если это неприемлемо — ставьте вручную (§4.2) или запустите `Installer\install.ps1` напрямую из PowerShell от имени администратора (`powershell -ExecutionPolicy Bypass -File .\install.ps1`), тогда exe не нужен вовсе.
+
+### 4.6 Пересборка установщика
+Нужно только если вы правите `install.ps1` или `installer.c` (скрипт встроен в exe как массив байт). Кросс-компиляция через Zig — работает из Linux/macOS/Windows, Visual Studio не нужен:
+```bat
+pip install ziglang
+python Installer\build_exe.py
+:: -> Installer\InternetCafeMP-Installer.exe (PE32+ x64, ~130 КБ)
+```
+`build_exe.py` читает версию из `$script:InstallerVersion` в `install.ps1`, приводит скрипт к UTF-8 BOM + CRLF (PowerShell 5.1 без BOM читает файл как ANSI), генерирует `Installer\build\installer_script.h` и вызывает `zig cc -target x86_64-windows-gnu`. Полученный exe зависит только от системных DLL (UCRT есть в Windows 10+).
 | `[Error :Internet Cafe MP] Критическая ошибка в Awake: ...` | Исключение в конструкторе конфига/сети/UI | Читать стек, поправить, пересобрать |
 | `[Warning:Internet Cafe MP] Legacy Input недоступен` | У игры Active Input Handling = Input System | F10 не сработает; нужен обход через game-ввод (TODO) |
 | `Could not load file or assembly '0Harmony, Version=2.10...'` | В `plugins` попал чужой `0Harmony.dll` | Удалить его из `plugins` (`ExcludeAssets="runtime"` в csproj) |
@@ -251,6 +296,8 @@ dotnet build -c Release -p:GameDir="D:\SteamLibrary\steamapps\common\Internet Ca
    Если ping не проходит — дальше идти бессмысленно: чините Radmin (одна сеть? включён? антивирус блокирует драйвер Radmin?).
 
 ### 5.2 Брандмауэр Windows (на хосте)
+> Если игру настраивали через `Installer\InternetCafeMP-Installer.exe` (§4.5) без `-NoFirewall`, правило уже добавлено — этот раздел можно пропустить (проверка: `Get-NetFirewallRule -DisplayName "InternetCafeMP UDP 7777"`).
+
 Для входящего UDP-трафика на порт 7777 нужно правило. PowerShell **от администратора** на машине хоста:
 ```powershell
 New-NetFirewallRule -DisplayName "InternetCafeMP UDP 7777" -Direction Inbound -Protocol UDP -LocalPort 7777 -Action Allow -Profile Any
@@ -362,6 +409,11 @@ private sealed class LiteNetLogger : INetLogger
 | 12 | `[WorldSync] Класс мебели не найден`, `[EconomySync] ... не найден`, `[ShopBridge] … не найден` | Авто-поиск не нашёл класс игры | Не ошибка подключения; соответствующая часть на заглушке. См. §6.5 — как вписать имя вручную |
 | 13 | Клиент подключился, чужой игрок виден, а **вас** никто не видит / вы «стоя на месте» | `[GameObjects] Локальный игрок не найден` — не удалось определить тело игрока (позиция не отправляется) | `[Debug]`-лог: `[GameObjects] Локатор: …`. Если найден неверный тип — вписать точное имя в `PlayerSyncHandler.GameObjects.PlayerComponentNames` |
 | 14 | У клиента мебель — кубы с надписью `Furniture N item M`, а в логе `[WorldSync] Префаб/шаблон мебели не найден` | В сцене клиента нет объекта того же класса, что у хоста (например, у клиента ещё ничего не куплено) | Не ошибка: при появлении в сцене объекта этого класса шаблон построится автоматически; префаб по itemId — §6.5 п. 3 |
+| 15 | Установщик: `Установка прервана (код 2)` — «Игра не найдена автоматически» | Нет в Steam-библиотеках / не-Steam копия / папка называется иначе | Запустить с `-GameDir "D:\...\Internet Cafe Simulator 2"`; в папке должен быть `<Имя>_Data\Managed\Assembly-CSharp.dll` |
+| 16 | Установщик: `код 4` — «InternetCafeMP.dll не найден» | exe не собирает мод; DLL не лежит рядом с ним | Положить `bin\Release\InternetCafeMP.dll` + `LiteNetLib.dll` рядом с exe (или в `Installer\dist\`), либо `-Build` из папки репозитория, либо `-ModDll`/`-LiteNetLibDll` |
+| 17 | Установщик: `код 3` — «Не удалось скачать» | Нет интернета / прокси / блокировка github.com или nuget.org | Скачать вручную `BepInEx_win_x64_5.4.23.6.zip` и передать `-BepInExZip`, LiteNetLib — `-LiteNetLibDll`; или `-NoDownload` |
+| 18 | Установщик: `код 6` — «GameAssembly.dll … IL2CPP» | Сборка игры IL2CPP, а не Mono | Этот мод и BepInEx 5 Mono не подойдут; нужна IL2CPP-версия BepInEx и другая сборка мода (вне scope) |
+| 19 | При запуске exe — «Windows защитила ваш компьютер» (SmartScreen) | exe без подписи | **Подробнее → Выполнить в любом случае**; исходник открыт (§4.6) |
 
 ### 6.5 DnSpy: если авто-поиск промахнулся (опционально)
 Мод сам находит классы игры по именам-кандидатам и подстрокам (§0.2). DnSpy нужен, **только** если в логе «не найден» или найден не тот класс (например, `[GameObjects] Локальный игрок найден: CustomerController` — это NPC, а не игрок).
