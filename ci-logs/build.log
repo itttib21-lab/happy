@@ -1,50 +1,12 @@
   Determining projects to restore...
-  Restored D:\a\happy\happy\InternetCafeMP.csproj (in 5.52 sec).
-D:\a\happy\happy\EconomySyncHandler.cs(892,21): error CS0177: The out parameter 'error' must be assigned to before control leaves the current method [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\NetPeerExtensions.cs(18,60): error CS0120: An object reference is required for the non-static field, method, or property 'NetPeer.ConnectionState' [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\NetPeerExtensions.cs(18,60): error CS0176: Member 'ConnectionState.Connected' cannot be accessed with an instance reference; qualify it with a type name instead [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\UIManager.cs(831,47): error CS0122: 'BaseUnityPlugin.Logger' is inaccessible due to its protection level [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\Patches\SavePatches.cs(187,51): error CS0122: 'BaseUnityPlugin.Logger' is inaccessible due to its protection level [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\Patches\SavePatches.cs(194,47): error CS0122: 'BaseUnityPlugin.Logger' is inaccessible due to its protection level [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\Patches\SavePatches.cs(74,51): error CS0122: 'BaseUnityPlugin.Logger' is inaccessible due to its protection level [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\Patches\SavePatches.cs(77,55): error CS0122: 'BaseUnityPlugin.Logger' is inaccessible due to its protection level [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\Patches\SavePatches.cs(82,51): error CS0122: 'BaseUnityPlugin.Logger' is inaccessible due to its protection level [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\Patches\SavePatches.cs(87,47): error CS0122: 'BaseUnityPlugin.Logger' is inaccessible due to its protection level [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\Plugin.cs(154,30): error CS1061: 'Harmony' does not contain a definition for 'UnpatchSelf' and no accessible extension method 'UnpatchSelf' accepting a first argument of type 'Harmony' could be found (are you missing a using directive or an assembly reference?) [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\UIManager.cs(254,17): error CS0117: 'GUIStyle' does not contain a definition for 'disabled' [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\UIManager.cs(271,17): error CS0117: 'GUIStyle' does not contain a definition for 'disabled' [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\UIManager.cs(285,17): error CS0117: 'GUIStyle' does not contain a definition for 'disabled' [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\UIManager.cs(294,48): error CS1061: 'GUISkin' does not contain a definition for 'verticalScrollView' and no accessible extension method 'verticalScrollView' accepting a first argument of type 'GUISkin' could be found (are you missing a using directive or an assembly reference?) [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\UIManager.cs(298,17): error CS0117: 'GUIStyle' does not contain a definition for 'disabled' [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\UIManager.cs(308,17): error CS0117: 'GUIStyle' does not contain a definition for 'disabled' [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\UIManager.cs(322,17): error CS0117: 'GUIStyle' does not contain a definition for 'disabled' [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\UIManager.cs(335,17): error CS0117: 'GUIStyle' does not contain a definition for 'disabled' [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\WorldSyncHandler.cs(1720,27): warning CS0649: Field 'WorldSyncHandler.HostFurniture.OccupantPlayerId' is never assigned to, and will always have its default value 0 [D:\a\happy\happy\InternetCafeMP.csproj]
+  Restored D:\a\happy\happy\InternetCafeMP.csproj (in 3.46 sec).
+D:\a\happy\happy\Plugin.cs(39,23): error CS0246: The type or namespace name 'ManualLogSource' could not be found (are you missing a using directive or an assembly reference?) [D:\a\happy\happy\InternetCafeMP.csproj]
 
 Build FAILED.
 
-D:\a\happy\happy\WorldSyncHandler.cs(1720,27): warning CS0649: Field 'WorldSyncHandler.HostFurniture.OccupantPlayerId' is never assigned to, and will always have its default value 0 [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\EconomySyncHandler.cs(892,21): error CS0177: The out parameter 'error' must be assigned to before control leaves the current method [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\NetPeerExtensions.cs(18,60): error CS0120: An object reference is required for the non-static field, method, or property 'NetPeer.ConnectionState' [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\NetPeerExtensions.cs(18,60): error CS0176: Member 'ConnectionState.Connected' cannot be accessed with an instance reference; qualify it with a type name instead [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\UIManager.cs(831,47): error CS0122: 'BaseUnityPlugin.Logger' is inaccessible due to its protection level [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\Patches\SavePatches.cs(187,51): error CS0122: 'BaseUnityPlugin.Logger' is inaccessible due to its protection level [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\Patches\SavePatches.cs(194,47): error CS0122: 'BaseUnityPlugin.Logger' is inaccessible due to its protection level [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\Patches\SavePatches.cs(74,51): error CS0122: 'BaseUnityPlugin.Logger' is inaccessible due to its protection level [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\Patches\SavePatches.cs(77,55): error CS0122: 'BaseUnityPlugin.Logger' is inaccessible due to its protection level [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\Patches\SavePatches.cs(82,51): error CS0122: 'BaseUnityPlugin.Logger' is inaccessible due to its protection level [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\Patches\SavePatches.cs(87,47): error CS0122: 'BaseUnityPlugin.Logger' is inaccessible due to its protection level [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\Plugin.cs(154,30): error CS1061: 'Harmony' does not contain a definition for 'UnpatchSelf' and no accessible extension method 'UnpatchSelf' accepting a first argument of type 'Harmony' could be found (are you missing a using directive or an assembly reference?) [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\UIManager.cs(254,17): error CS0117: 'GUIStyle' does not contain a definition for 'disabled' [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\UIManager.cs(271,17): error CS0117: 'GUIStyle' does not contain a definition for 'disabled' [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\UIManager.cs(285,17): error CS0117: 'GUIStyle' does not contain a definition for 'disabled' [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\UIManager.cs(294,48): error CS1061: 'GUISkin' does not contain a definition for 'verticalScrollView' and no accessible extension method 'verticalScrollView' accepting a first argument of type 'GUISkin' could be found (are you missing a using directive or an assembly reference?) [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\UIManager.cs(298,17): error CS0117: 'GUIStyle' does not contain a definition for 'disabled' [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\UIManager.cs(308,17): error CS0117: 'GUIStyle' does not contain a definition for 'disabled' [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\UIManager.cs(322,17): error CS0117: 'GUIStyle' does not contain a definition for 'disabled' [D:\a\happy\happy\InternetCafeMP.csproj]
-D:\a\happy\happy\UIManager.cs(335,17): error CS0117: 'GUIStyle' does not contain a definition for 'disabled' [D:\a\happy\happy\InternetCafeMP.csproj]
-    1 Warning(s)
-    19 Error(s)
+D:\a\happy\happy\Plugin.cs(39,23): error CS0246: The type or namespace name 'ManualLogSource' could not be found (are you missing a using directive or an assembly reference?) [D:\a\happy\happy\InternetCafeMP.csproj]
+    0 Warning(s)
+    1 Error(s)
 
-Time Elapsed 00:00:12.45
+Time Elapsed 00:00:10.79
 BUILD_EXIT=1
