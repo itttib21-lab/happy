@@ -1,20 +1,12 @@
   Determining projects to restore...
-D:\a\happy\happy\InternetCafeMP.csproj : error NU1101: Unable to find package BepInEx.Analyzers. No packages exist with this id in source(s): C:\Program Files\dotnet\library-packs, Microsoft Visual Studio Offline Packages, nuget.org
-D:\a\happy\happy\InternetCafeMP.csproj : error NU1102: Unable to find package UnityEngine.Modules with version (>= 2022.3.14)
-D:\a\happy\happy\InternetCafeMP.csproj : error NU1102:   - Found 1 version(s) in nuget.org [ Nearest version: 2021.3.33 ]
-D:\a\happy\happy\InternetCafeMP.csproj : error NU1102:   - Found 0 version(s) in Microsoft Visual Studio Offline Packages
-D:\a\happy\happy\InternetCafeMP.csproj : error NU1102:   - Found 0 version(s) in C:\Program Files\dotnet\library-packs
-  Failed to restore D:\a\happy\happy\InternetCafeMP.csproj (in 2.09 sec).
+  Restored D:\a\happy\happy\InternetCafeMP.csproj (in 3.2 sec).
+D:\a\happy\happy\UIManager.cs(500,29): error CS0053: Inconsistent accessibility: property type 'ModGuiStyles' is less accessible than property 'UIManager.Styles' [D:\a\happy\happy\InternetCafeMP.csproj]
 
 Build FAILED.
 
-D:\a\happy\happy\InternetCafeMP.csproj : error NU1101: Unable to find package BepInEx.Analyzers. No packages exist with this id in source(s): C:\Program Files\dotnet\library-packs, Microsoft Visual Studio Offline Packages, nuget.org
-D:\a\happy\happy\InternetCafeMP.csproj : error NU1102: Unable to find package UnityEngine.Modules with version (>= 2022.3.14)
-D:\a\happy\happy\InternetCafeMP.csproj : error NU1102:   - Found 1 version(s) in nuget.org [ Nearest version: 2021.3.33 ]
-D:\a\happy\happy\InternetCafeMP.csproj : error NU1102:   - Found 0 version(s) in Microsoft Visual Studio Offline Packages
-D:\a\happy\happy\InternetCafeMP.csproj : error NU1102:   - Found 0 version(s) in C:\Program Files\dotnet\library-packs
+D:\a\happy\happy\UIManager.cs(500,29): error CS0053: Inconsistent accessibility: property type 'ModGuiStyles' is less accessible than property 'UIManager.Styles' [D:\a\happy\happy\InternetCafeMP.csproj]
     0 Warning(s)
-    2 Error(s)
+    1 Error(s)
 
-Time Elapsed 00:00:05.41
+Time Elapsed 00:00:09.35
 BUILD_EXIT=1
