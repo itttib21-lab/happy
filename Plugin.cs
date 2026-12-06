@@ -33,6 +33,12 @@ namespace InternetCafeMP
         public static InternetCafeMPPlugin Instance { get; private set; }
 
         /// <summary>
+        /// Лог мода для остальных классов. В <see cref="BaseUnityPlugin"/> свойство <c>Logger</c> объявлено
+        /// protected, поэтому напрямую (<c>Instance.Logger</c>) к нему обращаться нельзя.
+        /// </summary>
+        public static ManualLogSource Log => Instance != null ? Instance.Logger : null;
+
+        /// <summary>
         /// Конфигурация мода (порт, лимит игроков, IP, чат).
         /// </summary>
         public static ModConfig ModSettings { get; private set; }
@@ -151,7 +157,7 @@ namespace InternetCafeMP
 
                 if (_harmony != null)
                 {
-                    _harmony.UnpatchSelf();
+                    _harmony.UnpatchAll(PluginGUID);
                 }
 
                 Logger.LogInfo($"[{PluginName}] Выгрузка завершена.");

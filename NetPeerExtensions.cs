@@ -15,7 +15,7 @@ namespace InternetCafeMP
         /// <returns>true если пир подключён, иначе false.</returns>
         public static bool IsConnected(this NetPeer peer)
         {
-            return peer != null && peer.ConnectionState == NetPeer.ConnectionState.Connected; // enum вложен в NetPeer
+            return peer != null && peer.ConnectionState == ConnectionState.Connected;
         }
 
         /// <summary>

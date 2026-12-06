@@ -889,6 +889,7 @@ namespace InternetCafeMP
                     }
 
                     _lastPurchaseDescription = Describe(method);
+                    error = null;
                     return true;
                 }
                 catch (Exception ex)

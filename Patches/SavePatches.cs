@@ -71,20 +71,20 @@ namespace InternetCafeMP
 
                 if (result.Count > 0)
                 {
-                    InternetCafeMPPlugin.Instance.Logger.LogInfo($"[SavePatches] Цели патча ({result.Count}):");
+                    InternetCafeMPPlugin.Log?.LogInfo($"[SavePatches] Цели патча ({result.Count}):");
                     foreach (MethodBase method in result)
                     {
-                        InternetCafeMPPlugin.Instance.Logger.LogInfo($"[SavePatches]   {method.DeclaringType?.FullName}.{method.Name}(...)");
+                        InternetCafeMPPlugin.Log?.LogInfo($"[SavePatches]   {method.DeclaringType?.FullName}.{method.Name}(...)");
                     }
                 }
                 else
                 {
-                    InternetCafeMPPlugin.Instance.Logger.LogInfo("[SavePatches] Методы сохранения не найдены — блокировка сохранений на клиенте не активна. TODO: DnSpy — найти класс/метод сохранения (например, SaveSystem.SaveGame) и добавить в SaveManagerTypeNames/SaveMethodNames.");
+                    InternetCafeMPPlugin.Log?.LogInfo("[SavePatches] Методы сохранения не найдены — блокировка сохранений на клиенте не активна. TODO: DnSpy — найти класс/метод сохранения (например, SaveSystem.SaveGame) и добавить в SaveManagerTypeNames/SaveMethodNames.");
                 }
             }
             catch (Exception ex)
             {
-                InternetCafeMPPlugin.Instance.Logger.LogError($"[SavePatches] Поиск целей: {ex}");
+                InternetCafeMPPlugin.Log?.LogError($"[SavePatches] Поиск целей: {ex}");
                 result.Clear();
             }
 
@@ -184,14 +184,14 @@ namespace InternetCafeMP
 
                 if (LoggedBlocked.Add(signature))
                 {
-                    InternetCafeMPPlugin.Instance.Logger.LogInfo($"[SavePatches] Client: {signature} заблокирован — сохраняет только хост (Sync/BlockClientSaves=true).");
+                    InternetCafeMPPlugin.Log?.LogInfo($"[SavePatches] Client: {signature} заблокирован — сохраняет только хост (Sync/BlockClientSaves=true).");
                 }
 
                 return false;
             }
             catch (Exception ex)
             {
-                InternetCafeMPPlugin.Instance.Logger.LogError($"[SavePatches] Client block Prefix: {ex}");
+                InternetCafeMPPlugin.Log?.LogError($"[SavePatches] Client block Prefix: {ex}");
                 return true;
             }
         }

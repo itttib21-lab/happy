@@ -251,7 +251,6 @@ namespace InternetCafeMP
                 focused = { background = _buttonHoverTex, textColor = Color.white },
                 active = { background = _buttonActiveTex, textColor = Color.white },
                 onNormal = { background = _buttonActiveTex, textColor = Color.white },
-                disabled = { background = _disabledTex, textColor = new Color(0.5f, 0.52f, 0.56f, 1f) },
                 border = new RectOffset(1, 1, 1, 1),
                 padding = new RectOffset(10, 10, 6, 6),
                 margin = new RectOffset(4, 4, 3, 3),
@@ -268,7 +267,6 @@ namespace InternetCafeMP
                 hover = { background = _fieldTex, textColor = TextColor },
                 focused = { background = _fieldTex, textColor = Color.white },
                 active = { background = _fieldTex, textColor = TextColor },
-                disabled = { background = _disabledTex, textColor = new Color(0.5f, 0.52f, 0.56f, 1f) },
                 border = new RectOffset(1, 1, 1, 1),
                 padding = new RectOffset(8, 8, 5, 4),
                 margin = new RectOffset(4, 4, 3, 3),
@@ -282,7 +280,6 @@ namespace InternetCafeMP
                 hover = { background = _fieldTex, textColor = TextColor },
                 focused = { background = _fieldTex, textColor = TextColor },
                 active = { background = _fieldTex, textColor = TextColor },
-                disabled = { background = _fieldTex, textColor = new Color(0.86f, 0.88f, 0.92f, 1f) },
                 border = new RectOffset(1, 1, 1, 1),
                 padding = new RectOffset(8, 8, 6, 6),
                 fontSize = 12,
@@ -291,11 +288,10 @@ namespace InternetCafeMP
                 richText = false
             };
 
-            ScrollView = new GUIStyle(GUI.skin.verticalScrollView)
+            ScrollView = new GUIStyle(GUI.skin.scrollView)
             {
                 normal = { background = _fieldTex, textColor = TextColor },
                 hover = { background = _fieldTex, textColor = TextColor },
-                disabled = { background = _fieldTex, textColor = TextColor },
                 border = new RectOffset(1, 1, 1, 1),
                 padding = new RectOffset(2, 2, 2, 2)
             };
@@ -305,7 +301,6 @@ namespace InternetCafeMP
                 normal = { background = _statusTex, textColor = TextColor },
                 hover = { background = _statusTex, textColor = TextColor },
                 active = { background = _statusTex, textColor = TextColor },
-                disabled = { background = _statusTex, textColor = TextColor },
                 border = new RectOffset(1, 1, 1, 1),
                 padding = new RectOffset(10, 10, 7, 7),
                 margin = new RectOffset(0, 0, 6, 0),
@@ -319,7 +314,6 @@ namespace InternetCafeMP
                 normal = { background = _hudTex, textColor = TextColor },
                 hover = { background = _hudTex, textColor = TextColor },
                 active = { background = _hudTex, textColor = TextColor },
-                disabled = { background = _hudTex, textColor = TextColor },
                 border = new RectOffset(1, 1, 1, 1),
                 padding = new RectOffset(10, 10, 5, 5),
                 fontSize = 13,
@@ -332,7 +326,6 @@ namespace InternetCafeMP
                 normal = { background = _nameplateTex, textColor = Color.white },
                 hover = { background = _nameplateTex, textColor = Color.white },
                 active = { background = _nameplateTex, textColor = Color.white },
-                disabled = { background = _nameplateTex, textColor = Color.white },
                 border = new RectOffset(1, 1, 1, 1),
                 padding = new RectOffset(6, 6, 2, 2),
                 fontSize = 12,
@@ -828,7 +821,7 @@ namespace InternetCafeMP
             }
             catch (Exception ex)
             {
-                InternetCafeMPPlugin.Instance?.Logger.LogDebug($"[UI] GetLocalRadminIP: {ex.Message}");
+                InternetCafeMPPlugin.Log?.LogDebug($"[UI] GetLocalRadminIP: {ex.Message}");
             }
 
             return firstIpv4 ?? "127.0.0.1";
