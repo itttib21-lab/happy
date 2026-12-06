@@ -99,10 +99,25 @@ jobs:
           path: Installer/dist/*.dll
           if-no-files-found: error
 
-      - name: Commit DLLs to the branch (push only)
+      - name: Commit DLLs to the branch (push only, when sources changed)
         if: github.event_name == 'push' && success()
         shell: pwsh
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
+          # Коммитим DLL только если реально менялись исходники (*.cs, *.csproj) или DLL ещё нет в ветке —
+          # иначе каждый push (например, правка только документации) добавлял бы в историю лишний коммит.
+          $sourcesChanged = $true
+          if ($env:BEFORE -notmatch '^0+$') {
+            $changed = git diff --name-only $env:BEFORE HEAD -- '*.cs' '*.csproj'
+            $sourcesChanged = -not [string]::IsNullOrWhiteSpace(($changed -join ''))
+          }
+          git ls-files --error-unmatch Installer/dist/InternetCafeMP.dll *> $null
+          if ($LASTEXITCODE -ne 0) { $sourcesChanged = $true }
+          if (-not $sourcesChanged) {
+            Write-Host "Исходники (*.cs/*.csproj) не менялись, DLL уже в ветке — коммитить нечего"
+            exit 0
+          }
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Installer/dist/InternetCafeMP.dll Installer/dist/LiteNetLib.dll
@@ -114,9 +129,6 @@ jobs:
             git push
           }
 
-      # Публикация GitHub Release — только если в сообщении коммита есть маркер [release].
-      # Релиз нужен установщику: он скачивает InternetCafeMP.dll с releases/latest/download/...,
-      # если DLL нет рядом с exe и в dist\.
       - name: Publish GitHub Release (commits marked [release] only)
         if: github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')
         shell: pwsh
