@@ -102,25 +102,36 @@ jobs:
       - name: Commit DLLs to the branch (push only, when sources changed)
         if: github.event_name == 'push' && success()
         shell: pwsh
-        env:
-          BEFORE: ${{ github.event.before }}
         run: |
-          # Коммитим DLL только если реально менялись исходники (*.cs, *.csproj) или DLL ещё нет в ветке —
-          # иначе каждый push (например, правка только документации) добавлял бы в историю лишний коммит.
-          $sourcesChanged = $true
-          if ($env:BEFORE -notmatch '^0+$') {
-            $changed = git diff --name-only $env:BEFORE HEAD -- '*.cs' '*.csproj'
-            $sourcesChanged = -not [string]::IsNullOrWhiteSpace(($changed -join ''))
+          # Коммитим DLL только если изменился отпечаток исходников (*.cs, *.csproj) — иначе любой push
+          # (например, правка только документации) добавлял бы в историю лишний коммит. Отпечаток считается
+          # по содержимому файлов, поэтому не зависит от глубины клонирования (checkout по умолчанию
+          # клонирует только последний коммит, и diff по хешу предыдущего коммита там невозможен).
+          $root = (Get-Location).Path
+          $files = Get-ChildItem -Path $root -Recurse -File -Include *.cs, *.csproj |
+            Where-Object { $_.FullName -notlike "$root\bin\*" -and $_.FullName -notlike "$root\obj\*" -and $_.FullName -notlike "$root\Installer\build\*" } |
+            Sort-Object FullName
+          $sb = [System.Text.StringBuilder]::new()
+          foreach ($file in $files) {
+            [void]$sb.Append($file.FullName.Substring($root.Length)).Append("`n")
+            [void]$sb.Append([System.IO.File]::ReadAllText($file.FullName)).Append("`n")
           }
-          git ls-files --error-unmatch Installer/dist/InternetCafeMP.dll *> $null
-          if ($LASTEXITCODE -ne 0) { $sourcesChanged = $true }
-          if (-not $sourcesChanged) {
-            Write-Host "Исходники (*.cs/*.csproj) не менялись, DLL уже в ветке — коммитить нечего"
+          $sha = [System.Security.Cryptography.SHA256]::Create()
+          $hash = [BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($sb.ToString()))).Replace('-', '').Substring(0, 16)
+          $sha.Dispose()
+
+          $hashFile = 'Installer/dist/.source-hash'
+          $stored = ''
+          if (Test-Path $hashFile) { $stored = (Get-Content -Path $hashFile -Raw).Trim() }
+          if ($stored -eq $hash) {
+            Write-Host "Исходники не менялись (отпечаток $hash) — DLL не коммитим"
             exit 0
           }
+          Set-Content -Path $hashFile -Value $hash -NoNewline -Encoding ascii
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Installer/dist/InternetCafeMP.dll Installer/dist/LiteNetLib.dll
+          git add Installer/dist/InternetCafeMP.dll Installer/dist/LiteNetLib.dll Installer/dist/.source-hash
           git diff --cached --quiet
           if ($LASTEXITCODE -eq 0) {
             Write-Host "DLL не изменились — коммитить нечего"
