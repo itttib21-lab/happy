@@ -37,8 +37,6 @@
          В рантайме используется BepInEx/core/0Harmony.dll. -->
     <PackageReference Include="Lib.Harmony" Version="2.4.3" ExcludeAssets="runtime" />
 
-    <!-- Анализатор BepInEx (диагностики BEPxxx). В вывод не копируется. -->
-    <PackageReference Include="BepInEx.Analyzers" Version="1.0.8" PrivateAssets="all" />
   </ItemGroup>
 
   <!--
@@ -96,7 +94,7 @@
 
   <ItemGroup Condition="'$(UseUnityModulesPackage)' == 'true'">
     <!-- Compile-only ссылки на модули UnityEngine (версия близка к Unity 2020.3 игры; API, который использует мод, стабилен). -->
-    <PackageReference Include="UnityEngine.Modules" Version="2022.3.14" IncludeAssets="compile" />
+    <PackageReference Include="UnityEngine.Modules" Version="2021.3.33" IncludeAssets="compile" />
   </ItemGroup>
 
   <ItemGroup>

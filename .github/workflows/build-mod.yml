@@ -95,6 +95,22 @@ jobs:
             git push
           }
 
+      # Диагностика: какие TFМ-папки лежат внутри NuGet-пакетов Unity (чтобы понимать раскладку ссылок).
+      - name: NuGet package layout diagnostics
+        if: always() && github.event_name == 'push'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path ci-logs | Out-Null
+          $root = Join-Path $env:USERPROFILE '.nuget\packages'
+          "nuget root: $root" | Out-File ci-logs/nuget-layout.txt -Encoding utf8
+          if (Test-Path $root) {
+            Get-ChildItem $root -Directory | ForEach-Object { $_.Name } | Out-File ci-logs/nuget-layout.txt -Append -Encoding utf8
+            "" | Out-File ci-logs/nuget-layout.txt -Append -Encoding utf8
+            Get-ChildItem $root -Directory -Filter 'unityengine*' | ForEach-Object {
+              Get-ChildItem $_.FullName -Recurse -File -Filter '*.dll' | ForEach-Object { $_.FullName }
+            } | Out-File ci-logs/nuget-layout.txt -Append -Encoding utf8
+          } else { "папка пакетов не найдена" | Out-File ci-logs/nuget-layout.txt -Append -Encoding utf8 }
+
       # Лог сборки коммитится в ветку всегда (и при ошибке): его можно прочитать через API/GitHub-интерфейс,
       # даже если скачивание логов Actions недоступно.
       - name: Publish build log to the branch (push only)
