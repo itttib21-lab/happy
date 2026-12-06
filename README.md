@@ -7,8 +7,8 @@
 ## Быстрый старт
 
 1. Установите игру в Steam (app **1563180**).
-2. Соберите мод (один раз): `dotnet build -c Release` → `bin\Release\InternetCafeMP.dll` + `LiteNetLib.dll`.
-3. Положите обе DLL рядом с `Installer\InternetCafeMP-Installer.exe` и запустите его (нужен интернет — он скачает BepInEx 5.4.23.6, если его ещё нет).
+2. Возьмите готовые DLL: скачайте `InternetCafeMP.dll` и `LiteNetLib.dll` со страницы [**Releases**](https://github.com/itttib21-lab/happy/releases) (они же лежат в `Installer\dist\` и собираются автоматически на GitHub Actions). Либо соберите сами: `dotnet build -c Release` → `bin\Release\`.
+3. Положите обе DLL рядом с `Installer\InternetCafeMP-Installer.exe` и запустите его (нужен интернет: если DLL нет рядом, установщик сам скачает `InternetCafeMP.dll` из Releases, а BepInEx 5.4.23.6 — с официального сайта).
    Установщик сам найдёт папку игры, поставит BepInEx, скопирует мод в `BepInEx\plugins\InternetCafeMP\` и откроет UDP 7777 в брандмауэре.
 4. Запустите игру, нажмите **F10**: хост — «Создать сервер», клиенты — IP хоста из Radmin VPN (26.x.x.x) → «Подключиться».
 
@@ -40,4 +40,4 @@ BUILD.md                         инструкция на русском
 
 ## Статус
 
-Ветка `v0.1.3`, протокол `2`. Код проверен статически; первая сборка и прогон в игре — по чек-листу BUILD.md §8. Что оптимизировано по производительности — BUILD.md §7.2.
+Ветка `v0.1.3`, протокол `2`. Мод собирается в CI (GitHub Actions, `windows-latest`): готовые `InternetCafeMP.dll` + `LiteNetLib.dll` — в [Releases](https://github.com/itttib21-lab/happy/releases) и в `Installer\dist\`. Прогон в игре — по чек-листу BUILD.md §8. Что оптимизировано по производительности — BUILD.md §7.2.

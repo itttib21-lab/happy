@@ -95,6 +95,36 @@ jobs:
             git push
           }
 
+      # Публикация GitHub Release — только если в сообщении коммита есть маркер [release].
+      # Релиз нужен установщику: он скачивает InternetCafeMP.dll с releases/latest/download/...,
+      # если DLL нет рядом с exe и в dist\.
+      - name: Publish GitHub Release (commits marked [release] only)
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "v$env:MOD_VERSION"
+          $head = (git rev-parse HEAD).Trim()
+          $notes = @"
+          Собрано автоматически (GitHub Actions, windows-latest). Состав релиза:
+          * **InternetCafeMP.dll** — мод (v$env:MOD_VERSION, протокол 2);
+          * **LiteNetLib.dll** 1.3.5 — сетевая библиотека (обязательна рядом с модом).
+
+          Установка: запустите `Installer\InternetCafeMP-Installer.exe` — он сам скачает `InternetCafeMP.dll` из этого релиза
+          (или возьмёт DLL из `Installer\dist\`), поставит BepInEx 5.4.23.6 и скопирует всё в папку игры.
+          Те же файлы лежат в ветке: `Installer\dist\`, и в артефакте `InternetCafeMP-mod-v$env:MOD_VERSION` на вкладке Actions.
+          "@
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Релиз $tag уже существует — обновляю файлы"
+            gh release upload $tag Installer/dist/InternetCafeMP.dll Installer/dist/LiteNetLib.dll --clobber --repo $env:GITHUB_REPOSITORY
+          } else {
+            gh release create $tag Installer/dist/InternetCafeMP.dll Installer/dist/LiteNetLib.dll --target $head --title "Internet Cafe MP $tag" --notes $notes --repo $env:GITHUB_REPOSITORY
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Не удалось опубликовать релиз $tag" }
+          gh release view $tag --json tagName,isDraft,isPrerelease,assets --repo $env:GITHUB_REPOSITORY
+
       # Диагностика: какие TFM-папки лежат внутри NuGet-пакетов Unity (чтобы понимать раскладку ссылок).
       - name: NuGet package layout diagnostics
         if: failure() && github.event_name == 'push'

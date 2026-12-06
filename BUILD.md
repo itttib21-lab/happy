@@ -180,7 +180,7 @@ InternetCafeMP/
 
 ## 4. Сборка DLL и размещение
 
-> **Короткий путь**: соберите DLL один раз (§4.1), положите `InternetCafeMP.dll` и `LiteNetLib.dll` рядом с `Installer\InternetCafeMP-Installer.exe` (или в `Installer\dist\`) и запустите его — он сам найдёт игру, поставит BepInEx, скопирует мод и откроет порт в брандмауэре (§4.5). Ниже — то же самое вручную.
+> **Короткий путь**: готовые DLL уже собраны — скачайте `InternetCafeMP.dll` и `LiteNetLib.dll` со страницы [Releases](https://github.com/itttib21-lab/happy/releases) (они же лежат в `Installer\dist\` репозитория и собираются автоматически на GitHub Actions) и запустите `Installer\InternetCafeMP-Installer.exe`: он сам найдёт игру, при необходимости скачает мод из Releases, поставит BepInEx, скопирует файлы и откроет порт в брандмауэре (§4.5). Если DLL нет рядом с exe и в `dist\`, установщик попробует собрать мод из исходников (`InternetCafeMP.csproj`), а затем — скачать с Releases. Ниже — установка вручную.
 
 ### 4.1 Сборка
 ```bat
@@ -192,6 +192,8 @@ dotnet build -c Release -p:CopyToPlugins=true
 dotnet build -c Release -p:GameDir="D:\SteamLibrary\steamapps\common\Internet Cafe Simulator 2"
 ```
 Или в VS: конфигурация **Release** → *Build → Build Solution*.
+
+**Без игры и без Visual Studio — сборка в CI.** В репозитории есть `.github/workflows/build-mod.yml`: на каждый push GitHub Actions собирает мод на `windows-latest`, кладёт готовые `InternetCafeMP.dll` + `LiteNetLib.dll` в `Installer\dist\` (коммит в ту же ветку) и прикладывает их артефактом `InternetCafeMP-mod-v*` на вкладке **Actions**. Ничего устанавливать не нужно: игры на раннере нет, поэтому `BepInEx.dll` берётся из официального архива BepInEx 5.4.23.6, а модули UnityEngine — из NuGet-пакета `UnityEngine.Modules` 2021.3.33 (режим `-p:UseUnityModulesPackage=true` в `InternetCafeMP.csproj`); `Assembly-CSharp` не требуется — мод обращается к игре только через рефлексию. Если в сообщении коммита есть маркер `[release]`, CI дополнительно публикует GitHub Release `v<версия из Plugin.cs>` с обеими DLL — именно оттуда установщик и забирает мод (`https://github.com/itttib21-lab/happy/releases/latest/download/InternetCafeMP.dll`). При ошибке сборки CI коммитит в ветку `ci-logs/build.log`, то есть полный вывод компилятора можно читать прямо в репозитории.
 
 Результат: `bin\Release\InternetCafeMP.dll` и рядом `bin\Release\LiteNetLib.dll`.
 **Проверьте**, что в `bin\Release\` **нет** `0Harmony.dll`, `BepInEx.dll`, `UnityEngine*.dll`, `Assembly-CSharp.dll` — если есть, у соответствующей ссылки включён Copy Local; отключите.
