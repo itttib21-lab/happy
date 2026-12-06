@@ -1,0 +1,14 @@
+  Determining projects to restore...
+  Restored D:\a\happy\happy\InternetCafeMP.csproj (in 2.57 sec).
+D:\a\happy\happy\UIManager.cs(1031,35): error CS0117: 'PlayerSyncHandler' does not contain a definition for 'GameObjects' [D:\a\happy\happy\InternetCafeMP.csproj]
+D:\a\happy\happy\WorldSyncHandler.cs(1727,27): warning CS0649: Field 'WorldSyncHandler.HostFurniture.OccupantPlayerId' is never assigned to, and will always have its default value 0 [D:\a\happy\happy\InternetCafeMP.csproj]
+
+Build FAILED.
+
+D:\a\happy\happy\WorldSyncHandler.cs(1727,27): warning CS0649: Field 'WorldSyncHandler.HostFurniture.OccupantPlayerId' is never assigned to, and will always have its default value 0 [D:\a\happy\happy\InternetCafeMP.csproj]
+D:\a\happy\happy\UIManager.cs(1031,35): error CS0117: 'PlayerSyncHandler' does not contain a definition for 'GameObjects' [D:\a\happy\happy\InternetCafeMP.csproj]
+    1 Warning(s)
+    1 Error(s)
+
+Time Elapsed 00:00:09.39
+BUILD_EXIT=1
