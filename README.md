@@ -40,4 +40,4 @@ BUILD.md                         инструкция на русском
 
 ## Статус
 
-Ветка `v0.1.4`, протокол `2`. Мод собирается в CI (GitHub Actions, `windows-latest`): готовые `InternetCafeMP.dll` + `LiteNetLib.dll` — в [Releases](https://github.com/itttib21-lab/happy/releases) и в `Installer\dist\`. Прогон в игре — по чек-листу BUILD.md §8. Что оптимизировано по производительности — BUILD.md §7.2.
+Ветка `v0.1.5`, протокол `2`. Мод собирается в CI (GitHub Actions, `windows-latest`): готовые `InternetCafeMP.dll` + `LiteNetLib.dll` — в [Releases](https://github.com/itttib21-lab/happy/releases) и в `Installer\dist\`. Прогон в игре — по чек-листу BUILD.md §8. Что оптимизировано по производительности — BUILD.md §7.2.

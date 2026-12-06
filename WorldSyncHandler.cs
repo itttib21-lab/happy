@@ -316,6 +316,12 @@ namespace InternetCafeMP
         /// <summary>Клиент: снапшот мира полностью получен и применён (можно входить в Playing).</summary>
         public static event Action WorldSnapshotReceived;
 
+        /// <summary>
+        /// Момент (Time.realtimeSinceStartup) последнего применённого WorldSnapshot. 0 — снимок ещё не применялся.
+        /// Используется интерфейсом, чтобы подсказать пользователю, если мир от хоста не пришёл.
+        /// </summary>
+        public static float LastSnapshotAppliedAt { get; private set; }
+
         /// <summary>Клиент: клон мебели создан/обновлён (NetId, ItemId).</summary>
         public static event Action<uint, ushort> FurnitureSpawned;
 
@@ -1309,6 +1315,7 @@ namespace InternetCafeMP
                 ApplyTime(packet.Day, packet.TimeOfDay, -1f);
 
                 Log.LogInfo($"[WorldSync] Client: снапшот мира применён — мебели: {_clones.Count}, level={level}, reputation={reputation}, day={packet.Day}, time={packet.TimeOfDay:0.00}.");
+                LastSnapshotAppliedAt = Time.realtimeSinceStartup;
                 WorldSnapshotReceived?.Invoke();
             }
             catch (Exception ex)

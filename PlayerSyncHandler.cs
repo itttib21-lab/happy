@@ -1666,6 +1666,9 @@ namespace InternetCafeMP
         private static GameObject _playerTemplate;
         private static float _nextTemplateAttemptAt;
 
+        /// <summary>Когда можно повторить поиск персонажа сцены для шаблона тела.</summary>
+        private static float _nextHumanoidScanAt;
+
         /// <summary>
         /// Transform локального игрока (прокси). Позиция — у ног, yaw — тела. null только если прокси не создан.
         /// </summary>
@@ -2023,6 +2026,8 @@ namespace InternetCafeMP
                 return null;
             }
 
+            // 1) Тело локального игрока. В играх от первого лица в иерархии игрока часто есть только руки —
+            //    тогда полноценного тела не получится, и пробуем другой источник (см. п. 2).
             Transform source = ResolvedPlayerTransform;
             if (_sourceIsCamera)
             {
@@ -2031,16 +2036,45 @@ namespace InternetCafeMP
                 source = root != source && LooksLikeBody(root) ? root : null;
             }
 
-            if (source == null)
+            if (source != null)
             {
-                _nextTemplateAttemptAt = Time.unscaledTime + RetrySeconds;
-                return null;
+                GameObject fromPlayer = BuildTemplateFrom(source.gameObject, "локальный игрок");
+                if (fromPlayer != null)
+                {
+                    return fromPlayer;
+                }
             }
 
+            // 2) Полноценный персонаж сцены (NPC/посетитель/работник): у него есть всё тело с костями,
+            //    поэтому клоны получаются нормальными людьми, а не капсулами.
+            GameObject humanoid = FindSceneHumanoid();
+            if (humanoid != null)
+            {
+                GameObject fromScene = BuildTemplateFrom(humanoid, "персонаж сцены");
+                if (fromScene != null)
+                {
+                    return fromScene;
+                }
+            }
+
+            _nextTemplateAttemptAt = Time.unscaledTime + (source == null ? RetrySeconds : 10f);
+            return null;
+        }
+
+        /// <summary>
+        /// Строит шаблон из указанного объекта: копия иерархии без камер, коллайдеров, физики, контроллеров и
+        /// скриптов игры (остаются Animator и SkinnedMeshRenderer — по ним клоны двигаются и выглядят).
+        /// Шаблон принимается, только если в нём есть «полное тело», а не одни конечности (руки от первого лица).
+        /// </summary>
+        /// <param name="source">Объект-источник: тело игрока или персонаж сцены.</param>
+        /// <param name="description">Описание источника (для лога).</param>
+        /// <returns>Шаблон (скрытый, DontDestroyOnLoad) или null, если источник не подошёл.</returns>
+        private static GameObject BuildTemplateFrom(GameObject source, string description)
+        {
             GameObject template = null;
             try
             {
-                template = UnityEngine.Object.Instantiate(source.gameObject);
+                template = UnityEngine.Object.Instantiate(source);
                 template.name = "InternetCafeMP.PlayerTemplate";
 
                 foreach (Camera childCamera in template.GetComponentsInChildren<Camera>(true))
@@ -2091,8 +2125,7 @@ namespace InternetCafeMP
                 if (!fullBody)
                 {
                     UnityEngine.Object.Destroy(template);
-                    PlayerSyncHandler.Log.LogInfo($"[GameObjects] Шаблон игрока: полное тело не найдено в '{source.name}' (SkinnedMeshRenderer: {skinnedCount}, только руки?) — клоны будут капсулами.");
-                    _nextTemplateAttemptAt = Time.unscaledTime + 30f;
+                    PlayerSyncHandler.Log.LogInfo($"[GameObjects] {description} '{source.name}' не подходит как шаблон: полного тела нет (SkinnedMeshRenderer: {skinnedCount} — похоже, только руки).");
                     return null;
                 }
 
@@ -2100,7 +2133,8 @@ namespace InternetCafeMP
                 template.hideFlags = HideFlags.HideAndDontSave;
                 UnityEngine.Object.DontDestroyOnLoad(template);
                 _playerTemplate = template;
-                PlayerSyncHandler.Log.LogInfo($"[GameObjects] Шаблон модели игрока построен из '{source.name}' (SkinnedMeshRenderer: {skinnedCount}).");
+                PlayerSyncHandler.Log.LogInfo($"[GameObjects] Шаблон модели игрока построен из {description} '{source.name}' (SkinnedMeshRenderer: {skinnedCount}).");
+                return template;
             }
             catch (Exception ex)
             {
@@ -2109,12 +2143,106 @@ namespace InternetCafeMP
                     UnityEngine.Object.Destroy(template);
                 }
 
-                PlayerSyncHandler.Log.LogDebug($"[GameObjects] BuildPlayerTemplate: {ex.Message}");
-                _nextTemplateAttemptAt = Time.unscaledTime + RetrySeconds;
+                PlayerSyncHandler.Log.LogDebug($"[GameObjects] BuildTemplateFrom({description}): {ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Ищет в сцене полноценного персонажа для шаблона: объект с Animator и SkinnedMeshRenderer,
+        /// у которого достаточно костей (не отдельная конечность). Приоритет — гуманоидный риг (avatar.isHuman),
+        /// затем — наибольшее число костей. Свои объекты (клоны, шаблоны, прокси мода) не рассматриваются.
+        /// </summary>
+        /// <returns>GameObject персонажа или null, если в сцене никого подходящего нет.</returns>
+        private static GameObject FindSceneHumanoid()
+        {
+            if (Time.unscaledTime < _nextHumanoidScanAt)
+            {
                 return null;
             }
 
-            return _playerTemplate;
+            _nextHumanoidScanAt = Time.unscaledTime + 2f;
+
+            GameObject best = null;
+            int bestScore = 0;
+            int bestBones = 0;
+
+            foreach (Animator animator in UnityEngine.Object.FindObjectsOfType<Animator>())
+            {
+                if (animator == null)
+                {
+                    continue;
+                }
+
+                GameObject candidate = animator.gameObject;
+                if (candidate == null || !candidate.activeInHierarchy || IsOurObject(candidate))
+                {
+                    continue;
+                }
+
+                int bones = 0;
+                bool fullBody = false;
+                foreach (SkinnedMeshRenderer skinned in candidate.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+                {
+                    if (skinned == null || skinned.sharedMesh == null)
+                    {
+                        continue;
+                    }
+
+                    bones += skinned.bones != null ? skinned.bones.Length : 0;
+                    if (!IsLimbName(skinned.name))
+                    {
+                        fullBody = true;
+                    }
+                }
+
+                if (!fullBody || bones < 10)
+                {
+                    continue;
+                }
+
+                int score = bones + (animator.avatar != null && animator.avatar.isHuman ? 1000 : 0);
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    bestBones = bones;
+                    best = candidate;
+                }
+            }
+
+            if (best != null)
+            {
+                PlayerSyncHandler.Log.LogInfo($"[GameObjects] В качестве шаблона тела выбран персонаж сцены '{best.name}' (костей: {bestBones}).");
+            }
+
+            return best;
+        }
+
+        /// <summary>
+        /// Проверяет, что объект создан модом (клоны игроков/NPC, шаблон, прокси локального игрока) —
+        /// такие объекты нельзя использовать как шаблон тела.
+        /// </summary>
+        /// <param name="go">Проверяемый объект.</param>
+        /// <returns>true, если это объект мода.</returns>
+        private static bool IsOurObject(GameObject go)
+        {
+            string objectName = go.name ?? string.Empty;
+            if (objectName.StartsWith("InternetCafeMP", StringComparison.Ordinal)
+                || objectName.StartsWith("RemotePlayer_", StringComparison.Ordinal)
+                || objectName.StartsWith("RemoteNpc", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            foreach (Component component in go.GetComponents<Component>())
+            {
+                if (component != null && component.GetType().Namespace == "InternetCafeMP")
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /// <summary>

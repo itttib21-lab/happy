@@ -92,6 +92,24 @@ namespace InternetCafeMP
         /// <summary>Локальное управление уже отключено (флаг против повторного обхода).</summary>
         private bool _localControlDisabled;
 
+        /// <summary>Рендеры клона (кэш, чтобы не искать каждый кадр).</summary>
+        private Renderer[] _renderers;
+
+        /// <summary>Исходное состояние enabled рендеров (индекс соответствует <see cref="_renderers"/>).</summary>
+        private bool[] _rendererDefaultEnabled;
+
+        /// <summary>Модель сейчас скрыта, потому что стоит вплотную к камере локального игрока.</summary>
+        private bool _hiddenByCamera;
+
+        /// <summary>Когда в следующий раз проверять расстояние до камеры.</summary>
+        private float _nextVisibilityCheckAt;
+
+        /// <summary>Периодичность проверки «аватар в камере».</summary>
+        private const float VisibilityCheckInterval = 0.25f;
+
+        /// <summary>Квадрат расстояния (0.4 м), ближе которого аватар закрывает обзор.</summary>
+        private const float HideInsideCameraDistanceSqr = 0.16f;
+
         /// <summary>Клон уже в цели: интерполяция пропускается (нет нативных обращений к transform каждый кадр), пока не придёт новая цель.</summary>
         private bool _settled;
 
@@ -156,6 +174,8 @@ namespace InternetCafeMP
             }
 
             DisableLocalControl();
+            AlignModelToFeet();
+            CacheRenderers();
         }
 
         /// <summary>
@@ -267,6 +287,130 @@ namespace InternetCafeMP
         {
             Interpolate(Time.deltaTime);
             PushAnimator();
+            UpdateVisibility();
+        }
+
+        /// <summary>
+        /// Выравнивает модель по ногам. У чужих ригов опорная точка бывает в центре тела или у головы, из-за чего
+        /// клон проваливается в пол или висит в воздухе (в кадре — «торчащий из стены» персонаж). Сдвигаем прямых
+        /// потомков так, чтобы нижняя граница рендеров совпала с <c>transform.position</c> — это «точка ног» из сети.
+        /// </summary>
+        private void AlignModelToFeet()
+        {
+            Bounds bounds;
+            if (!TryGetModelBounds(out bounds))
+            {
+                return;
+            }
+
+            float delta = transform.position.y - bounds.min.y;
+            if (Mathf.Abs(delta) < 0.01f)
+            {
+                return;
+            }
+
+            foreach (Transform child in transform)
+            {
+                Vector3 position = child.position;
+                position.y += delta;
+                child.position = position;
+            }
+        }
+
+        /// <summary>
+        /// Объединённые границы всех включённых рендеров клона.
+        /// </summary>
+        /// <param name="bounds">Границы (недействительны, если возвращено false).</param>
+        /// <returns>true, если найден хотя бы один рендер.</returns>
+        private bool TryGetModelBounds(out Bounds bounds)
+        {
+            bounds = default(Bounds);
+            bool any = false;
+            foreach (Renderer renderer in GetComponentsInChildren<Renderer>(true))
+            {
+                if (renderer == null || !renderer.enabled)
+                {
+                    continue;
+                }
+
+                if (!any)
+                {
+                    bounds = renderer.bounds;
+                    any = true;
+                }
+                else
+                {
+                    bounds.Encapsulate(renderer.bounds);
+                }
+            }
+
+            return any;
+        }
+
+        /// <summary>
+        /// Кэширует рендеры и их исходное состояние enabled — чтобы скрытие у камеры не включало то,
+        /// что было выключено изначально (например, служебные или теневые части модели).
+        /// </summary>
+        private void CacheRenderers()
+        {
+            _renderers = GetComponentsInChildren<Renderer>(true);
+            _rendererDefaultEnabled = new bool[_renderers.Length];
+            for (int i = 0; i < _renderers.Length; i++)
+            {
+                _rendererDefaultEnabled[i] = _renderers[i] != null && _renderers[i].enabled;
+            }
+        }
+
+        /// <summary>
+        /// Скрывает модель, если аватар оказался вплотную к камере локального игрока (чаще всего — оба
+        /// заспавнились в одной точке: у каждого своя копия игры, и стартовые позиции совпадают). Иначе тело
+        /// закрывает весь экран и кажется, что персонаж «застрял и не может двигаться».
+        /// </summary>
+        private void UpdateVisibility()
+        {
+            if (Time.unscaledTime < _nextVisibilityCheckAt)
+            {
+                return;
+            }
+
+            _nextVisibilityCheckAt = Time.unscaledTime + VisibilityCheckInterval;
+
+            Camera camera = Camera.main;
+            bool hide = false;
+            if (camera != null)
+            {
+                Vector3 offset = camera.transform.position - transform.position;
+                offset.y = 0f; // вблизи считаем только по горизонтали
+                hide = offset.sqrMagnitude < HideInsideCameraDistanceSqr
+                       && Mathf.Abs(camera.transform.position.y - transform.position.y) < 2.2f;
+            }
+
+            if (hide == _hiddenByCamera)
+            {
+                return;
+            }
+
+            _hiddenByCamera = hide;
+            if (_renderers == null || _rendererDefaultEnabled == null || _renderers.Length != _rendererDefaultEnabled.Length)
+            {
+                CacheRenderers();
+            }
+
+            if (_renderers == null)
+            {
+                return;
+            }
+
+            for (int i = 0; i < _renderers.Length; i++)
+            {
+                Renderer renderer = _renderers[i];
+                if (renderer == null)
+                {
+                    continue;
+                }
+
+                renderer.enabled = hide ? false : _rendererDefaultEnabled[i];
+            }
         }
 
         /// <summary>

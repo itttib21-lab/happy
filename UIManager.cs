@@ -434,6 +434,18 @@ namespace InternetCafeMP
         private bool _savedCursorVisible;
         private bool _connectPending;
         private float _connectRequestedAt;
+
+        /// <summary>Момент подключения к хосту (Time.realtimeSinceStartup); -1 — сессии нет.</summary>
+        private float _connectedAt = -1f;
+
+        /// <summary>Предупреждение «мир не пришёл» уже показано в этой сессии.</summary>
+        private bool _worldWaitWarned;
+
+        /// <summary>С какого момента не находится локальный игрок; -1 — игрок есть.</summary>
+        private float _localPlayerMissingSince = -1f;
+
+        /// <summary>Подсказка «вы в главном меню?» уже показана в этой сессии.</summary>
+        private bool _localPlayerWarned;
         private string _connectTarget = string.Empty;
         private string _localAddress = string.Empty;
         private bool _localAddressIsRadmin;
@@ -659,6 +671,7 @@ namespace InternetCafeMP
             }
 
             UpdateConnectWatchdog();
+            UpdateSessionDiagnostics();
         }
 
         /// <summary>
@@ -902,6 +915,10 @@ namespace InternetCafeMP
         private void HandleConnectedToServer()
         {
             _connectPending = false;
+            _connectedAt = Time.realtimeSinceStartup;
+            _worldWaitWarned = false;
+            _localPlayerWarned = false;
+            _localPlayerMissingSince = -1f;
             AppendLog($"Подключено к хосту {_connectTarget}. Ожидание данных мира...");
         }
 
@@ -910,6 +927,7 @@ namespace InternetCafeMP
         {
             bool neverConnected = _connectPending;
             _connectPending = false;
+            _connectedAt = -1f;
             string reason = _net.LastDisconnectDescription;
             if (string.IsNullOrEmpty(reason))
             {
@@ -983,6 +1001,52 @@ namespace InternetCafeMP
             }
         }
 
+        /// <summary>Сколько ждать снимок мира от хоста, прежде чем подсказать об этом (сек).</summary>
+        private const float WorldSnapshotWaitSeconds = 15f;
+
+        /// <summary>Сколько ждать появления локального игрока, прежде чем подсказать (сек).</summary>
+        private const float LocalPlayerMissingSeconds = 8f;
+
+        /// <summary>
+        /// Подсказки по типовым «зависаниям» уже после подключения: мир от хоста не пришёл и/или не найден
+        /// локальный игрок (чаще всего — игра не загружена: подключились из главного меню, а персонажа в сцене нет).
+        /// Ничего не блокирует — только пишет в журнал мода, чтобы причина была видна сразу.
+        /// </summary>
+        private void UpdateSessionDiagnostics()
+        {
+            if (_connectedAt < 0f || _net.Role != NetworkRole.Client)
+            {
+                return;
+            }
+
+            float now = Time.realtimeSinceStartup;
+
+            if (!_worldWaitWarned && now - _connectedAt > WorldSnapshotWaitSeconds
+                && WorldSyncHandler.LastSnapshotAppliedAt < _connectedAt)
+            {
+                _worldWaitWarned = true;
+                AppendLog($"Мир от хоста не получен за {WorldSnapshotWaitSeconds:0} с (WorldSnapshot). Проверьте лог хоста — там должна быть строка «[WorldSync] Host: WorldSnapshot → …». Играть можно и без этого: не будет только чужой мебели и состояния кафе.");
+            }
+
+            if (PlayerSyncHandler.GameObjects.LocalPlayer == null)
+            {
+                if (_localPlayerMissingSince < 0f)
+                {
+                    _localPlayerMissingSince = now;
+                }
+
+                if (!_localPlayerWarned && now - _localPlayerMissingSince > LocalPlayerMissingSeconds)
+                {
+                    _localPlayerWarned = true;
+                    AppendLog("Локальный игрок не найден: похоже, игра ещё не загружена (вы в главном меню?). Загрузите сохранение — позиция и модель подхватятся сами. Если вы уже в игре, пришлите BepInEx/LogOutput.log: строка [GameObjects] покажет, что нашлось.");
+                }
+            }
+            else
+            {
+                _localPlayerMissingSince = -1f;
+            }
+        }
+
         /// <summary>
         /// Клиент не получил ServerPeer за ConnectTimeoutSeconds — «не удалось подключиться» + Stop().
         /// (NetworkManager не сбрасывает Role при неудачном connect — закрываем пробел здесь.)
@@ -1006,6 +1070,7 @@ namespace InternetCafeMP
             }
 
             _connectPending = false;
+            _connectedAt = -1f;
             _net.Stop();
             AppendLog($"Не удалось подключиться к {_connectTarget} (таймаут {ConnectTimeoutSeconds:0} с, ответа хоста не было). Проверьте, что хост запустил сервер (в его логе: «Host запущен: порт …»), IP из Radmin VPN (26.x.x.x) и правило брандмауэра «InternetCafeMP UDP {Config.DefaultPort.Value}» на хосте.");
         }
