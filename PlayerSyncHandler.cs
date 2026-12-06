@@ -642,6 +642,10 @@ namespace InternetCafeMP
             _handshakeDone = true;
             _handshakeSent = true;
             Log.LogInfo($"[PlayerSync] Handshake OK: мой PlayerId={_localPlayerId}, хост '{packet.ServerName}', max={packet.MaxPlayers}, hostId={packet.HostPlayerId}.");
+
+            // Мир хоста (его сохранения) — чтобы у всех был один и тот же мир. Работает и из главного меню:
+            // получив файлы, клиент просто жмёт «Продолжить»/«Загрузить».
+            SaveSyncHandler.RequestWorld();
         }
 
         // ------------------------------------------------------------------
@@ -763,16 +767,11 @@ namespace InternetCafeMP
                 if (!_prefabWarned)
                 {
                     _prefabWarned = true;
-                    Log.LogWarning("[PlayerSync] Шаблон модели игрока не построен (полное тело не найдено / локальный игрок не определён) — использую временную капсулу. TODO: проверить в DnSpy.");
+                    Log.LogWarning("[PlayerSync] Полноценная модель в сцене не нашлась — клоны будут манекенами (голова, торс, руки, ноги). Как только в сцене появится подходящий персонаж, шаблон построится из него.");
                 }
 
-                go = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+                go = BuildMannequin(playerId);
                 go.transform.SetPositionAndRotation(position, Quaternion.Euler(0f, yaw, 0f));
-                Collider collider = go.GetComponent<Collider>();
-                if (collider != null)
-                {
-                    collider.enabled = false;
-                }
             }
 
             RemotePlayer remote = go.GetComponent<RemotePlayer>();
@@ -784,6 +783,61 @@ namespace InternetCafeMP
             remote.Initialize(peerId, playerId, playerName, isHost, position, yaw);
             _players[playerId] = remote;
             return remote;
+        }
+
+        /// <summary>
+        /// Запасная модель игрока — манекен из примитивов: голова, торс, руки и ноги. Используется, когда в сцене
+        /// не нашлось полноценного персонажа для шаблона (типичный случай — клиент подключился из главного меню
+        /// и мира в сцене ещё нет). Выглядит как человек, а не как белая капсула; цвет торса и рук зависит от Id
+        /// игрока, чтобы людей можно было различать.
+        /// </summary>
+        /// <param name="playerId">Id игрока (для цвета).</param>
+        /// <returns>Корневой объект манекена (ноги на y = 0).</returns>
+        private static GameObject BuildMannequin(ushort playerId)
+        {
+            GameObject root = new GameObject("InternetCafeMP.Mannequin");
+            Color cloth = Color.HSVToRGB((playerId * 0.23f) % 1f, 0.45f, 0.85f);
+            Color skin = new Color(0.93f, 0.85f, 0.76f);
+            Color trousers = new Color(0.24f, 0.26f, 0.32f);
+
+            AddMannequinPart(root, PrimitiveType.Capsule, new Vector3(0f, 1.0f, 0f), new Vector3(0.42f, 0.55f, 0.28f), cloth);   // торс
+            AddMannequinPart(root, PrimitiveType.Sphere, new Vector3(0f, 1.62f, 0f), new Vector3(0.26f, 0.28f, 0.26f), skin);    // голова
+            AddMannequinPart(root, PrimitiveType.Capsule, new Vector3(-0.3f, 1.05f, 0f), new Vector3(0.14f, 0.42f, 0.14f), cloth); // левая рука
+            AddMannequinPart(root, PrimitiveType.Capsule, new Vector3(0.3f, 1.05f, 0f), new Vector3(0.14f, 0.42f, 0.14f), cloth);  // правая рука
+            AddMannequinPart(root, PrimitiveType.Capsule, new Vector3(-0.13f, 0.45f, 0f), new Vector3(0.18f, 0.45f, 0.18f), trousers); // левая нога
+            AddMannequinPart(root, PrimitiveType.Capsule, new Vector3(0.13f, 0.45f, 0f), new Vector3(0.18f, 0.45f, 0.18f), trousers);  // правая нога
+
+            return root;
+        }
+
+        /// <summary>
+        /// Добавляет часть манекена (примитив без коллайдера, с указанным положением, масштабом и цветом).
+        /// </summary>
+        /// <param name="root">Корень манекена.</param>
+        /// <param name="type">Тип примитива.</param>
+        /// <param name="localPosition">Локальная позиция части.</param>
+        /// <param name="scale">Локальный масштаб части.</param>
+        /// <param name="color">Цвет материала.</param>
+        private static void AddMannequinPart(GameObject root, PrimitiveType type, Vector3 localPosition, Vector3 scale, Color color)
+        {
+            GameObject part = GameObject.CreatePrimitive(type);
+            part.name = "Mannequin" + type;
+
+            Collider collider = part.GetComponent<Collider>();
+            if (collider != null)
+            {
+                UnityEngine.Object.Destroy(collider); // клон не должен мешать проходу
+            }
+
+            part.transform.SetParent(root.transform, false);
+            part.transform.localPosition = localPosition;
+            part.transform.localScale = scale;
+
+            Renderer renderer = part.GetComponent<Renderer>();
+            if (renderer != null)
+            {
+                renderer.material.color = color;
+            }
         }
 
         /// <summary>
@@ -1256,6 +1310,49 @@ namespace InternetCafeMP
             }
         }
 
+        /// <summary>Хост: когда последний раз отвечали на WorldRefreshRequest каждому пиру (peerId → мс), для защиты от спама.</summary>
+        private static readonly Dictionary<int, long> LastWorldRefreshMs = new Dictionary<int, long>();
+
+        /// <summary>Минимальный интервал между ответами одному клиенту на WorldRefreshRequest, мс.</summary>
+        private const long WorldRefreshMinIntervalMs = 2000;
+
+        /// <summary>
+        /// Хост: клиент просит свежий снимок мира (подключился из меню → загрузил сохранение хоста; или периодическое
+        /// самовосстановление). Отвечаем тем же набором, что новому клиенту: экономика, мир (мебель, ПК, время, прогресс),
+        /// при «мир только что загрузился» — ещё и всех NPC.
+        /// </summary>
+        /// <param name="sender">Пир клиента.</param>
+        /// <param name="packet">Пакет запроса (причина).</param>
+        public static void OnWorldRefreshRequest(NetPeer sender, WorldRefreshRequestPacket packet)
+        {
+            NetworkManager net = NetworkManager.Instance;
+            if (net == null || net.Role != NetworkRole.Host || sender == null || !sender.IsConnected())
+            {
+                return;
+            }
+
+            int peerId = sender.GetPeerId();
+            long now = DateTime.UtcNow.Ticks / TimeSpan.TicksPerMillisecond;
+            long last;
+            if (LastWorldRefreshMs.TryGetValue(peerId, out last) && now - last < WorldRefreshMinIntervalMs)
+            {
+                return; // слишком часто — клиент повторит сам
+            }
+
+            LastWorldRefreshMs[peerId] = now;
+            if (ModLog.DebugEnabled)
+            {
+                Log.LogDebug($"[PlayerSync] WorldRefreshRequest от {sender.GetEndPointString()} (reason={packet.Reason}) — шлю снимки.");
+            }
+
+            EconomySyncHandler.SendSnapshotTo(sender);
+            WorldSyncHandler.SendSnapshotTo(sender);
+            if (packet.Reason == WorldRefreshRequestPacket.ReasonWorldLoaded)
+            {
+                NpcSyncHandler.SendAllNpcsTo(sender);
+            }
+        }
+
         /// <summary>
         /// Отправка своей позиции/поворота с частотой TransformSendRate (клиент — хосту, хост — всем).
         /// Состояние реального игрока хоста из сети никогда не меняется — только читается.
@@ -1678,6 +1775,19 @@ namespace InternetCafeMP
             {
                 RefreshProxy();
                 return _proxy;
+            }
+        }
+
+        /// <summary>
+        /// Мир действительно загружен (мы в игре, а не в главном меню): локальный игрок найден НЕ через фолбэк на камеру.
+        /// В меню персонажа нет и локатор останавливается на камере — это и есть признак «ещё не в игре».
+        /// </summary>
+        public static bool IsWorldSceneLoaded
+        {
+            get
+            {
+                RefreshProxy();
+                return _source != null && !_sourceIsCamera;
             }
         }
 
@@ -2201,7 +2311,7 @@ namespace InternetCafeMP
                     continue;
                 }
 
-                int score = bones + (animator.avatar != null && animator.avatar.isHuman ? 1000 : 0);
+                int score = bones + (animator.avatar != null && animator.avatar.isHuman ? 1000 : 0) + HumanNameBonus(candidate.name);
                 if (score > bestScore)
                 {
                     bestScore = score;
@@ -2216,6 +2326,32 @@ namespace InternetCafeMP
             }
 
             return best;
+        }
+
+        /// <summary>
+        /// Бонус за «человеческое» имя объекта: персонажи сцены обычно называются Customer/Npc/Worker/Player…,
+        /// а случайно подходящие под критерии объекты (двери, техника с аниматором) — иначе.
+        /// </summary>
+        /// <param name="objectName">Имя объекта сцены.</param>
+        /// <returns>Бонус к оценке (0 или 100).</returns>
+        private static int HumanNameBonus(string objectName)
+        {
+            if (string.IsNullOrEmpty(objectName))
+            {
+                return 0;
+            }
+
+            string lower = objectName.ToLowerInvariant();
+            string[] hints = { "customer", "npc", "worker", "player", "character", "human", "visitor", "client", "man", "woman", "girl" };
+            foreach (string hint in hints)
+            {
+                if (lower.IndexOf(hint, StringComparison.Ordinal) >= 0)
+                {
+                    return 100;
+                }
+            }
+
+            return 0;
         }
 
         /// <summary>

@@ -87,7 +87,25 @@ namespace InternetCafeMP
         EconomyResponse = 24,
 
         /// <summary>S→C, по изменению уровня/репутации кафе, ReliableOrdered (Блок 7).</summary>
-        CafeProgress = 25
+        CafeProgress = 25,
+
+        /// <summary>C→S, после успешного Handshake: «пришли мне свой мир (сохранения)». ReliableOrdered.</summary>
+        SaveSyncRequest = 26,
+
+        /// <summary>S→C: хост начинает передавать файл (индекс, относительный путь, размер). ReliableOrdered.</summary>
+        SaveSyncFileBegin = 27,
+
+        /// <summary>S→C: чанк файла мира (индекс файла, смещение, данные). ReliableOrdered.</summary>
+        SaveSyncChunk = 28,
+
+        /// <summary>S→C: все файлы мира переданы. ReliableOrdered.</summary>
+        SaveSyncDone = 29,
+
+        /// <summary>S→C: передать мир не удалось (текст причины). ReliableOrdered.</summary>
+        SaveSyncError = 30,
+
+        /// <summary>C→S: клиент просит свежий снимок мира + экономики (после загрузки сохранения хоста; периодически — для самовосстановления). ReliableOrdered.</summary>
+        WorldRefreshRequest = 31
     }
 
     /// <summary>
@@ -1563,4 +1581,235 @@ namespace InternetCafeMP
             return new CafeProgressPacket(cafeLevel, reputation);
         }
     }
+
+    /// <summary>
+    /// Запрос мира у хоста. C→S, ReliableOrdered. Отправляет: клиент (после HandshakeResponse).
+    /// Принимает: хост. Payload пуст.
+    /// </summary>
+    public readonly struct SaveSyncRequestPacket
+    {
+        /// <summary>Сериализует пакет.</summary>
+        /// <param name="writer">Writer.</param>
+        public void Serialize(NetDataWriter writer)
+        {
+            writer.Put((byte)PacketType.SaveSyncRequest);
+        }
+
+        /// <summary>Десериализует payload (пустой).</summary>
+        /// <param name="reader">Reader.</param>
+        /// <returns>Пакет.</returns>
+        public static SaveSyncRequestPacket Deserialize(NetDataReader reader)
+        {
+            return new SaveSyncRequestPacket();
+        }
+    }
+
+    /// <summary>
+    /// Хост начал передавать файл мира. S→C, ReliableOrdered.
+    /// </summary>
+    public readonly struct SaveSyncFileBeginPacket
+    {
+        /// <summary>Индекс файла в передаче (0…N-1).</summary>
+        public readonly int FileIndex;
+
+        /// <summary>Относительный путь внутри папки сохранений (через '/').</summary>
+        public readonly string RelativePath;
+
+        /// <summary>Размер файла, байт.</summary>
+        public readonly int Size;
+
+        /// <summary>Создаёт пакет начала файла.</summary>
+        /// <param name="fileIndex">Индекс файла.</param>
+        /// <param name="relativePath">Относительный путь.</param>
+        /// <param name="size">Размер, байт.</param>
+        public SaveSyncFileBeginPacket(int fileIndex, string relativePath, int size)
+        {
+            FileIndex = fileIndex;
+            RelativePath = relativePath ?? string.Empty;
+            Size = size;
+        }
+
+        /// <summary>Сериализует пакет.</summary>
+        /// <param name="writer">Writer.</param>
+        public void Serialize(NetDataWriter writer)
+        {
+            writer.Put((byte)PacketType.SaveSyncFileBegin);
+            writer.Put(FileIndex);
+            writer.Put(RelativePath);
+            writer.Put(Size);
+        }
+
+        /// <summary>Десериализует payload.</summary>
+        /// <param name="reader">Reader.</param>
+        /// <returns>Пакет.</returns>
+        public static SaveSyncFileBeginPacket Deserialize(NetDataReader reader)
+        {
+            int fileIndex = reader.GetInt();
+            string relativePath = reader.GetString();
+            int size = reader.GetInt();
+            return new SaveSyncFileBeginPacket(fileIndex, relativePath, size);
+        }
+    }
+
+    /// <summary>
+    /// Чанк файла мира. S→C, ReliableOrdered.
+    /// </summary>
+    public readonly struct SaveSyncChunkPacket
+    {
+        /// <summary>Индекс файла (тот же, что в SaveSyncFileBegin).</summary>
+        public readonly int FileIndex;
+
+        /// <summary>Смещение чанка внутри файла, байт.</summary>
+        public readonly int Offset;
+
+        /// <summary>Данные чанка.</summary>
+        public readonly byte[] Data;
+
+        /// <summary>Создаёт пакет чанка.</summary>
+        /// <param name="fileIndex">Индекс файла.</param>
+        /// <param name="offset">Смещение в файле.</param>
+        /// <param name="data">Данные.</param>
+        public SaveSyncChunkPacket(int fileIndex, int offset, byte[] data)
+        {
+            FileIndex = fileIndex;
+            Offset = offset;
+            Data = data ?? Array.Empty<byte>();
+        }
+
+        /// <summary>Сериализует пакет.</summary>
+        /// <param name="writer">Writer.</param>
+        public void Serialize(NetDataWriter writer)
+        {
+            writer.Put((byte)PacketType.SaveSyncChunk);
+            writer.Put(FileIndex);
+            writer.Put(Offset);
+            writer.Put(Data.Length);
+            writer.Put(Data, 0, Data.Length);
+        }
+
+        /// <summary>Десериализует payload.</summary>
+        /// <param name="reader">Reader.</param>
+        /// <returns>Пакет.</returns>
+        public static SaveSyncChunkPacket Deserialize(NetDataReader reader)
+        {
+            int fileIndex = reader.GetInt();
+            int offset = reader.GetInt();
+            int length = reader.GetInt();
+            byte[] data = new byte[Mathf.Clamp(length, 0, reader.AvailableBytes)]; // защита от мусора
+            reader.GetBytes(data, data.Length);
+            return new SaveSyncChunkPacket(fileIndex, offset, data);
+        }
+    }
+
+    /// <summary>
+    /// Передача мира завершена. S→C, ReliableOrdered.
+    /// </summary>
+    public readonly struct SaveSyncDonePacket
+    {
+        /// <summary>Сколько файлов передано.</summary>
+        public readonly int TotalFiles;
+
+        /// <summary>Сколько байт передано.</summary>
+        public readonly long TotalBytes;
+
+        /// <summary>Создаёт пакет завершения.</summary>
+        /// <param name="totalFiles">Всего файлов.</param>
+        /// <param name="totalBytes">Всего байт.</param>
+        public SaveSyncDonePacket(int totalFiles, long totalBytes)
+        {
+            TotalFiles = totalFiles;
+            TotalBytes = totalBytes;
+        }
+
+        /// <summary>Сериализует пакет.</summary>
+        /// <param name="writer">Writer.</param>
+        public void Serialize(NetDataWriter writer)
+        {
+            writer.Put((byte)PacketType.SaveSyncDone);
+            writer.Put(TotalFiles);
+            writer.Put(TotalBytes);
+        }
+
+        /// <summary>Десериализует payload.</summary>
+        /// <param name="reader">Reader.</param>
+        /// <returns>Пакет.</returns>
+        public static SaveSyncDonePacket Deserialize(NetDataReader reader)
+        {
+            int totalFiles = reader.GetInt();
+            long totalBytes = reader.GetLong();
+            return new SaveSyncDonePacket(totalFiles, totalBytes);
+        }
+    }
+
+    /// <summary>
+    /// Передать мир не удалось. S→C, ReliableOrdered.
+    /// </summary>
+    public readonly struct SaveSyncErrorPacket
+    {
+        /// <summary>Текст причины.</summary>
+        public readonly string Message;
+
+        /// <summary>Создаёт пакет ошибки.</summary>
+        /// <param name="message">Текст причины.</param>
+        public SaveSyncErrorPacket(string message)
+        {
+            Message = message ?? string.Empty;
+        }
+
+        /// <summary>Сериализует пакет.</summary>
+        /// <param name="writer">Writer.</param>
+        public void Serialize(NetDataWriter writer)
+        {
+            writer.Put((byte)PacketType.SaveSyncError);
+            writer.Put(Message);
+        }
+
+        /// <summary>Десериализует payload.</summary>
+        /// <param name="reader">Reader.</param>
+        /// <returns>Пакет.</returns>
+        public static SaveSyncErrorPacket Deserialize(NetDataReader reader)
+        {
+            return new SaveSyncErrorPacket(reader.GetString());
+        }
+    }
+
+    /// <summary>
+    /// Запрос свежего снимка мира и экономики. C→S, ReliableOrdered. Хост отвечает тем же набором, что новому клиенту
+    /// (EconomySnapshot + WorldSnapshot). Причина — только для логов хоста.
+    /// </summary>
+    public readonly struct WorldRefreshRequestPacket
+    {
+        /// <summary>У клиента только что загрузился мир (был в главном меню → нажал «Продолжить»/«Загрузить»).</summary>
+        public const byte ReasonWorldLoaded = 1;
+
+        /// <summary>Периодический запрос: снимок устарел/потерян — восстановить мир (самовосстановление).</summary>
+        public const byte ReasonPeriodic = 2;
+
+        /// <summary>Причина запроса (см. Reason*).</summary>
+        public readonly byte Reason;
+
+        /// <summary>Создаёт пакет запроса снимка.</summary>
+        /// <param name="reason">Причина (Reason*).</param>
+        public WorldRefreshRequestPacket(byte reason)
+        {
+            Reason = reason;
+        }
+
+        /// <summary>Сериализует пакет.</summary>
+        /// <param name="writer">Writer.</param>
+        public void Serialize(NetDataWriter writer)
+        {
+            writer.Put((byte)PacketType.WorldRefreshRequest);
+            writer.Put(Reason);
+        }
+
+        /// <summary>Десериализует payload.</summary>
+        /// <param name="reader">Reader.</param>
+        /// <returns>Пакет.</returns>
+        public static WorldRefreshRequestPacket Deserialize(NetDataReader reader)
+        {
+            return new WorldRefreshRequestPacket(reader.AvailableBytes >= 1 ? reader.GetByte() : (byte)0);
+        }
+    }
+
 }

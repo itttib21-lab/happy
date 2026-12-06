@@ -236,6 +236,18 @@ namespace InternetCafeMP
         /// </summary>
         public const float ClientReconcileIntervalSeconds = 3f;
 
+        /// <summary>Клиент: как часто обновлять снимок мира у хоста, пока мир загружен (самовосстановление после потерянных пакетов). сек.</summary>
+        public const float WorldRefreshIntervalSeconds = 15f;
+
+        /// <summary>Клиент: пауза перед запросом снимка после загрузки мира (сцена должна достроить мебель из сохранения), сек.</summary>
+        public const float WorldRefreshDelaySeconds = 1.5f;
+
+        /// <summary>Клиент: минимальная пауза между повторными запросами снимка, сек.</summary>
+        public const float WorldRefreshRetrySeconds = 5f;
+
+        /// <summary>Клиент: если признак «мир загружен» так и не сработал — через столько секунд после подключения считаем мир загруженным принудительно.</summary>
+        public const float WorldLoadedForceAfterSeconds = 30f;
+
         /// <summary>Период TimeSync (Блок 1: 1 Гц), с.</summary>
         public const float TimeSyncIntervalSeconds = 1f;
 
@@ -321,6 +333,12 @@ namespace InternetCafeMP
         /// Используется интерфейсом, чтобы подсказать пользователю, если мир от хоста не пришёл.
         /// </summary>
         public static float LastSnapshotAppliedAt { get; private set; }
+
+        /// <summary>
+        /// Клиент: мир считается загруженным (персонаж найден не через камеру, либо в сцене есть мебель, либо истёк
+        /// <see cref="WorldLoadedForceAfterSeconds"/>). Пока false — снимок у хоста не запрашиваем (клиент в меню).
+        /// </summary>
+        public static bool WorldLoaded { get; private set; }
 
         /// <summary>Клиент: клон мебели создан/обновлён (NetId, ItemId).</summary>
         public static event Action<uint, ushort> FurnitureSpawned;
@@ -543,6 +561,21 @@ namespace InternetCafeMP
         private ushort _nextPcNetId = 1;
         private float _timeAccumulator;
         private float _reconcileAccumulator;
+
+        /// <summary>Клиент: таймер проверки «загрузился ли мир» (раз в секунду).</summary>
+        private float _worldLoadedCheckAccumulator;
+
+        /// <summary>Клиент: момент подключения (realtimeSinceStartup), -1 — не подключён.</summary>
+        private float _clientSince = -1f;
+
+        /// <summary>Клиент: раньше этого момента снимок не запрашиваем (после загрузки мира — даём сцене достроиться).</summary>
+        private float _refreshNotBefore = -1f;
+
+        /// <summary>Клиент: момент последнего WorldRefreshRequest.</summary>
+        private float _lastRefreshRequestAt = -999f;
+
+        /// <summary>Клиент: сколько WorldRefreshRequest отправлено (для логов/диагностики).</summary>
+        private int _refreshRequestsSent;
         private bool _reconcileRequested;
         private float _lastSentTimeScale = -1f;
         private byte _lastSentLevel = 255;
@@ -625,6 +658,11 @@ namespace InternetCafeMP
                 _timeAccumulator = 0f;
                 _reconcileAccumulator = 0f;
                 _lastSentTimeScale = -1f;
+                _clientSince = -1f;
+                _refreshNotBefore = -1f;
+                _lastRefreshRequestAt = -999f;
+                _refreshRequestsSent = 0;
+                WorldLoaded = false;
                 return;
             }
 
@@ -1346,13 +1384,23 @@ namespace InternetCafeMP
             {
                 if (existing.GameObject != null && existing.ItemId == itemId)
                 {
-                    existing.ApplyPlacement(position, yaw);
-                    existing.PlacedByPlayerId = placedByPlayerId;
-                    BindPcNetId(existing, pcNetId);
-                    return existing;
-                }
+                    // Заглушка-куб (создана, пока шаблона в сцене не было — клиент был в меню) заменяется настоящим клоном,
+                    // как только шаблон построен из локальной мебели.
+                    bool proxyUpgradable = existing.DebugLabel != null && FurnitureTemplateLibrary.HasTemplate(templateKey);
+                    if (!proxyUpgradable)
+                    {
+                        existing.ApplyPlacement(position, yaw);
+                        existing.PlacedByPlayerId = placedByPlayerId;
+                        BindPcNetId(existing, pcNetId);
+                        return existing;
+                    }
 
-                RemoveClone(netId, existing.GameObject == null ? "объект уничтожен сценой" : "другой ItemId");
+                    RemoveClone(netId, "заглушка → клон из шаблона");
+                }
+                else
+                {
+                    RemoveClone(netId, existing.GameObject == null ? "объект уничтожен сценой" : "другой ItemId");
+                }
             }
 
             FurnitureTemplateLibrary.NoteKnownType(templateKey);
@@ -1562,6 +1610,116 @@ namespace InternetCafeMP
                 _reconcileAccumulator = 0f;
                 DestroyLocalFurnitureDuplicates();
             }
+
+            RefreshSnapshotTick(net);
+        }
+
+        // ------------------------------------------------------------------
+        // Клиент: свежий снимок мира после загрузки / самовосстановление
+        // ------------------------------------------------------------------
+
+        /// <summary>
+        /// Клиент: следит за загрузкой мира и запросами снимка. Сценарий «подключился из главного меню»: handshake-снимок
+        /// пришёл в меню и не к чему было применять; клиент получает сохранения хоста, жмёт «Продолжить» — мир загружается,
+        /// и здесь мы просим у хоста свежий снимок (экономика, мебель, ПК, время, прогресс). Пока мир загружен, снимок
+        /// дополнительно обновляется раз в <see cref="WorldRefreshIntervalSeconds"/> — потерянные события исправляются сами.
+        /// </summary>
+        /// <param name="net">Менеджер сети.</param>
+        private void RefreshSnapshotTick(NetworkManager net)
+        {
+            float now = Time.realtimeSinceStartup;
+            if (_clientSince < 0f)
+            {
+                _clientSince = now;
+            }
+
+            _worldLoadedCheckAccumulator += Time.deltaTime;
+            if (_worldLoadedCheckAccumulator >= 1f)
+            {
+                _worldLoadedCheckAccumulator = 0f;
+
+                bool loaded = IsWorldSceneLoaded() || now - _clientSince > WorldLoadedForceAfterSeconds;
+                if (loaded != WorldLoaded)
+                {
+                    WorldLoaded = loaded;
+                    if (loaded)
+                    {
+                        // Мир только что появился: заглушки-кубы из меню не нужны — клоны воссоздадим из настоящих шаблонов,
+                        // а снимок — возьмём у хоста заново (сцена могла достроить мебель ещё пару секунд).
+                        PurgeFallbackProxies();
+                        DestroyLocalFurnitureDuplicates(); // заодно строит шаблоны из локальной мебели до её удаления
+                        _refreshNotBefore = now + WorldRefreshDelaySeconds;
+                        Log.LogInfo("[WorldSync] Client: мир загружен — запрашиваю у хоста свежий снимок (экономика, мебель, ПК, время, прогресс).");
+                    }
+                    else
+                    {
+                        Log.LogInfo("[WorldSync] Client: мир выгружен (главное меню?) — снимок мира у хоста не запрашиваю.");
+                    }
+                }
+            }
+
+            if (!WorldLoaded || now < _refreshNotBefore || net.ServerPeer == null)
+            {
+                return;
+            }
+
+            bool stale = now - LastSnapshotAppliedAt > WorldRefreshIntervalSeconds;
+            bool recentlyRequested = now - _lastRefreshRequestAt < WorldRefreshRetrySeconds;
+            if (!stale || recentlyRequested)
+            {
+                return;
+            }
+
+            byte reason = _refreshRequestsSent == 0 ? WorldRefreshRequestPacket.ReasonWorldLoaded : WorldRefreshRequestPacket.ReasonPeriodic;
+            NetDataWriter writer = new NetDataWriter();
+            new WorldRefreshRequestPacket(reason).Serialize(writer);
+            if (net.SendToServer(writer, DeliveryMethod.ReliableOrdered))
+            {
+                _lastRefreshRequestAt = now;
+                _refreshRequestsSent++;
+                if (ModLog.DebugEnabled)
+                {
+                    Log.LogDebug($"[WorldSync] Client: WorldRefreshRequest #{_refreshRequestsSent} (reason={reason}) → хосту.");
+                }
+            }
+        }
+
+        /// <summary>
+        /// Мир загружен? Признаки: локальный персонаж найден не через камеру (не меню) или в сцене есть мебель.
+        /// </summary>
+        /// <returns>true, если похоже на загруженную игру.</returns>
+        private static bool IsWorldSceneLoaded()
+        {
+            if (GameObjects.IsWorldSceneLoaded)
+            {
+                return true;
+            }
+
+            List<Component> furniture = WorldBridge.FindAllFurniture();
+            return furniture != null && furniture.Count > 0;
+        }
+
+        /// <summary>
+        /// Удаляет клоны-заглушки (кубы с подписью), созданные, когда шаблона ещё не было (клиент был в меню).
+        /// Следующий снимок воссоздаст их из настоящих шаблонов.
+        /// </summary>
+        private void PurgeFallbackProxies()
+        {
+            _purgeClones.Clear();
+            foreach (KeyValuePair<uint, RemoteFurniture> pair in _clones)
+            {
+                if (pair.Value != null && pair.Value.DebugLabel != null)
+                {
+                    _purgeClones.Add(pair.Key);
+                }
+            }
+
+            foreach (uint netId in _purgeClones)
+            {
+                RemoveClone(netId, "мир загружен: заглушку заменит клон из шаблона");
+            }
+
+            _purgeClones.Clear();
         }
 
         /// <summary>
@@ -1842,6 +2000,20 @@ namespace InternetCafeMP
         /// <param name="typeFullName">Полное имя типа (TemplateKey).</param>
         /// <param name="log">Логгер.</param>
         /// <returns>Неактивный GameObject-шаблон или null.</returns>
+        /// <summary>Шаблон для типа уже построен и жив? (дешёвая проверка без поиска по сцене)</summary>
+        /// <param name="typeFullName">Полное имя типа мебели.</param>
+        /// <returns>true, если шаблон есть.</returns>
+        public static bool HasTemplate(string typeFullName)
+        {
+            if (string.IsNullOrEmpty(typeFullName))
+            {
+                return false;
+            }
+
+            GameObject template;
+            return Templates.TryGetValue(typeFullName, out template) && template != null;
+        }
+
         public static GameObject GetTemplate(string typeFullName, ManualLogSource log)
         {
             if (string.IsNullOrEmpty(typeFullName))

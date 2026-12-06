@@ -451,6 +451,8 @@ namespace InternetCafeMP
             {
                 ProcessEvent(evt);
             }
+
+            SaveSyncHandler.Update(); // хост: докидываем чанки файла мира клиентам
         }
 
         /// <summary>
@@ -480,6 +482,7 @@ namespace InternetCafeMP
                 _listener = null;
             }
 
+            SaveSyncHandler.Reset();
             _netManager = null;
             ServerPeer = null;
             Role = NetworkRole.None;

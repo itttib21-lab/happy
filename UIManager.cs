@@ -441,6 +441,9 @@ namespace InternetCafeMP
         /// <summary>Предупреждение «мир не пришёл» уже показано в этой сессии.</summary>
         private bool _worldWaitWarned;
 
+        /// <summary>Подсказка «вы в главном меню — загрузите полученное сохранение» уже показана.</summary>
+        private bool _menuHintShown;
+
         /// <summary>С какого момента не находится локальный игрок; -1 — игрок есть.</summary>
         private float _localPlayerMissingSince = -1f;
 
@@ -473,6 +476,7 @@ namespace InternetCafeMP
             _net.OnPeerLeft += HandlePeerLeft;
             _net.OnConnectedToServer += HandleConnectedToServer;
             _net.OnDisconnectedFromServer += HandleDisconnectedFromServer;
+            SaveSyncHandler.Progress += HandleSaveSyncProgress; // «мир хоста получен», ошибки передачи
 
             AppendLog("Мод загружен. F10 — открыть/закрыть меню. Хост и клиенты должны быть в одной сети Radmin VPN.");
         }
@@ -891,11 +895,18 @@ namespace InternetCafeMP
             _net.OnPeerLeft -= HandlePeerLeft;
             _net.OnConnectedToServer -= HandleConnectedToServer;
             _net.OnDisconnectedFromServer -= HandleDisconnectedFromServer;
+            SaveSyncHandler.Progress -= HandleSaveSyncProgress;
         }
 
         // ------------------------------------------------------------------
         // События сети → журнал
         // ------------------------------------------------------------------
+
+        /// <summary>Сообщения передачи мира (сохранения хоста → клиент) → журнал мода.</summary>
+        private void HandleSaveSyncProgress(string message)
+        {
+            AppendLog(message ?? string.Empty);
+        }
 
         /// <summary>Хост: подключился пир (имя узнаем позже, после handshake → UpdateKnownPlayers).</summary>
         private void HandlePeerJoined(int peerId)
@@ -917,6 +928,7 @@ namespace InternetCafeMP
             _connectPending = false;
             _connectedAt = Time.realtimeSinceStartup;
             _worldWaitWarned = false;
+            _menuHintShown = false;
             _localPlayerWarned = false;
             _localPlayerMissingSince = -1f;
             AppendLog($"Подключено к хосту {_connectTarget}. Ожидание данных мира...");
@@ -1028,6 +1040,31 @@ namespace InternetCafeMP
                 AppendLog($"Мир от хоста не получен за {WorldSnapshotWaitSeconds:0} с (WorldSnapshot). Проверьте лог хоста — там должна быть строка «[WorldSync] Host: WorldSnapshot → …». Играть можно и без этого: не будет только чужой мебели и состояния кафе.");
             }
 
+            // Подключились из главного меню: мир ещё не загружен — подсказываем, что делать дальше.
+            if (!_menuHintShown && now - _connectedAt > WorldSnapshotWaitSeconds && !WorldSyncHandler.WorldLoaded)
+            {
+                _menuHintShown = true;
+                string saveState;
+                if (SaveSyncHandler.IsReceiving)
+                {
+                    saveState = "сохранения хоста ещё принимаются (прогресс — строками выше)";
+                }
+                else if (SaveSyncHandler.WorldReceived)
+                {
+                    saveState = "сохранения хоста уже приняты (свои — в папке InternetCafeMP-Backup)";
+                }
+                else if (SaveSyncHandler.LastError != null)
+                {
+                    saveState = "сохранения хоста получить не удалось (" + SaveSyncHandler.LastError + ") — загрузите своё сохранение";
+                }
+                else
+                {
+                    saveState = "сохранения хоста пока не получены";
+                }
+
+                AppendLog("Похоже, вы в главном меню — " + saveState + ". Нажмите «Продолжить»/«Загрузить»: загрузится мир хоста, и мод сам догонит его (свежий снимок придёт автоматически).");
+            }
+
             if (GameObjects.LocalPlayer == null)
             {
                 if (_localPlayerMissingSince < 0f)
@@ -1038,7 +1075,7 @@ namespace InternetCafeMP
                 if (!_localPlayerWarned && now - _localPlayerMissingSince > LocalPlayerMissingSeconds)
                 {
                     _localPlayerWarned = true;
-                    AppendLog("Локальный игрок не найден: похоже, игра ещё не загружена (вы в главном меню?). Загрузите сохранение — позиция и модель подхватятся сами. Если вы уже в игре, пришлите BepInEx/LogOutput.log: строка [GameObjects] покажет, что нашлось.");
+                    AppendLog("Локальный игрок не найден: похоже, игра ещё не загружена (вы в главном меню?). После получения мира хоста нажмите «Продолжить»/«Загрузить» — позиция и модель подхватятся сами. Если вы уже в игре, пришлите BepInEx/LogOutput.log: строка [GameObjects] покажет, что нашлось.");
                 }
             }
             else

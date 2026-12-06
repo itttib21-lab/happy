@@ -58,7 +58,13 @@ namespace InternetCafeMP
                 [PacketType.Disconnect] = HandleDisconnect,
                 [PacketType.HostMigration] = HandleHostMigration,
                 [PacketType.EconomyResponse] = HandleEconomyResponse,
-                [PacketType.CafeProgress] = HandleCafeProgress
+                [PacketType.CafeProgress] = HandleCafeProgress,
+                [PacketType.SaveSyncRequest] = HandleSaveSyncRequest,
+                [PacketType.SaveSyncFileBegin] = HandleSaveSyncFileBegin,
+                [PacketType.SaveSyncChunk] = HandleSaveSyncChunk,
+                [PacketType.SaveSyncDone] = HandleSaveSyncDone,
+                [PacketType.SaveSyncError] = HandleSaveSyncError,
+                [PacketType.WorldRefreshRequest] = HandleWorldRefreshRequest
             };
         }
 
@@ -359,6 +365,45 @@ namespace InternetCafeMP
             HostMigrationPacket packet = HostMigrationPacket.Deserialize(reader);
             if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] HostMigration newHost={packet.NewHostPlayerId}.");
             WorldSyncHandler.OnHostMigration(sender, packet);
+        }
+
+        /// <summary>Handler SaveSyncRequest: клиент просит мир (сохранения) хоста.</summary>
+        private void HandleSaveSyncRequest(NetPeer sender, NetDataReader reader)
+        {
+            SaveSyncRequestPacket.Deserialize(reader);
+            if (ModLog.DebugEnabled) _logger.LogDebug($"[PacketRouter] SaveSyncRequest from={sender.GetEndPointString()}.");
+            SaveSyncHandler.HandleRequest(sender);
+        }
+
+        /// <summary>Handler SaveSyncFileBegin: хост начал передавать файл мира.</summary>
+        private void HandleSaveSyncFileBegin(NetPeer sender, NetDataReader reader)
+        {
+            SaveSyncHandler.HandleFileBegin(sender, SaveSyncFileBeginPacket.Deserialize(reader));
+        }
+
+        /// <summary>Handler SaveSyncChunk: очередной чанк файла мира.</summary>
+        private void HandleSaveSyncChunk(NetPeer sender, NetDataReader reader)
+        {
+            SaveSyncHandler.HandleChunk(sender, SaveSyncChunkPacket.Deserialize(reader));
+        }
+
+        /// <summary>Handler SaveSyncDone: мир передан целиком.</summary>
+        private void HandleSaveSyncDone(NetPeer sender, NetDataReader reader)
+        {
+            SaveSyncHandler.HandleDone(sender, SaveSyncDonePacket.Deserialize(reader));
+        }
+
+        /// <summary>Handler SaveSyncError: хост не смог передать мир.</summary>
+        private void HandleSaveSyncError(NetPeer sender, NetDataReader reader)
+        {
+            SaveSyncHandler.HandleError(sender, SaveSyncErrorPacket.Deserialize(reader));
+        }
+
+        /// <summary>Handler WorldRefreshRequest: клиент просит свежий снимок мира и экономики.</summary>
+        private void HandleWorldRefreshRequest(NetPeer sender, NetDataReader reader)
+        {
+            WorldRefreshRequestPacket packet = WorldRefreshRequestPacket.Deserialize(reader);
+            PlayerSyncHandler.OnWorldRefreshRequest(sender, packet);
         }
     }
 }

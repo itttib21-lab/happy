@@ -25,7 +25,7 @@ namespace InternetCafeMP
         /// <summary>
         /// Версия плагина.
         /// </summary>
-        public const string PluginVersion = "0.1.5";
+        public const string PluginVersion = "0.2.0";
 
         /// <summary>
         /// Экземпляр плагина (singleton) для доступа из других модулей.
