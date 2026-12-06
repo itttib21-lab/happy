@@ -497,7 +497,7 @@ namespace InternetCafeMP
         }
 
         /// <summary>Стили IMGUI (создаются в первом OnGUI).</summary>
-        public ModGuiStyles Styles
+        internal ModGuiStyles Styles
         {
             get { return _styles; }
         }
