@@ -36,7 +36,7 @@ namespace InternetCafeMP
         /// Лог мода для остальных классов. В <see cref="BaseUnityPlugin"/> свойство <c>Logger</c> объявлено
         /// protected, поэтому напрямую (<c>Instance.Logger</c>) к нему обращаться нельзя.
         /// </summary>
-        public static ManualLogSource Log => Instance != null ? Instance.Logger : null;
+        public static BepInEx.Logging.ManualLogSource Log => Instance != null ? Instance.Logger : null;
 
         /// <summary>
         /// Конфигурация мода (порт, лимит игроков, IP, чат).
