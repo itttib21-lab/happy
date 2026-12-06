@@ -52,10 +52,15 @@ jobs:
           Get-Item "$dir\BepInEx\core\BepInEx.dll" | Select-Object FullName, Length
 
       - name: Build (Release)
-        run: >
-          dotnet build InternetCafeMP.csproj -c Release -nologo -v m
-          -p:UseUnityModulesPackage=true
-          "-p:BepInExCoreDir=$env:USERPROFILE\bepinex-$env:BEPINEX_VERSION\BepInEx\core"
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path ci-logs | Out-Null
+          dotnet build InternetCafeMP.csproj -c Release -nologo -v m `
+            -p:UseUnityModulesPackage=true `
+            "-p:BepInExCoreDir=$env:USERPROFILE\bepinex-$env:BEPINEX_VERSION\BepInEx\core" `
+            2>&1 | Tee-Object -FilePath ci-logs/build.log
+          "BUILD_EXIT=$LASTEXITCODE" | Tee-Object -FilePath ci-logs/build.log -Append
+          exit $LASTEXITCODE
 
       - name: Collect DLLs into Installer/dist
         run: |
@@ -76,14 +81,33 @@ jobs:
           if-no-files-found: error
 
       - name: Commit DLLs to the branch (push only)
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && success()
+        shell: pwsh
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add Installer/dist/InternetCafeMP.dll Installer/dist/LiteNetLib.dll
-          if (git diff --cached --quiet) {
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) {
             Write-Host "DLL не изменились — коммитить нечего"
           } else {
             git commit -m "CI: собранные InternetCafeMP.dll + LiteNetLib.dll (v$env:MOD_VERSION) [skip ci]"
             git push
           }
+
+      # Лог сборки коммитится в ветку всегда (и при ошибке): его можно прочитать через API/GitHub-интерфейс,
+      # даже если скачивание логов Actions недоступно.
+      - name: Publish build log to the branch (push only)
+        if: always() && github.event_name == 'push'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path ci-logs | Out-Null
+          if (-not (Test-Path ci-logs/build.log)) { "build.log не создан" | Out-File -FilePath ci-logs/build.log -Encoding utf8 }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A ci-logs
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git commit -m "CI: лог сборки [skip ci]"
+            git push
+          } else { Write-Host "лог не изменился" }
