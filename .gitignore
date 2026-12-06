@@ -17,3 +17,5 @@ obj/
 # Сгенерированный заголовок установщика (build_exe.py создаёт его заново)
 Installer/build/
 __pycache__/
+# ...кроме собранных CI DLL в Installer/dist (их кладёт GitHub Actions / установщик берёт их отсюда)
+!Installer/dist/LiteNetLib.dll

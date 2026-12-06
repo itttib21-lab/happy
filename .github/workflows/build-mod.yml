@@ -1,0 +1,92 @@
+name: Build mod (Windows)
+
+# Собирает InternetCafeMP.dll + LiteNetLib.dll на GitHub (Windows), кладёт их в Installer/dist/ прямо в ветку
+# и в артефакт. Так DLL можно просто скачать (или клонировать репозиторий) и запустить Installer\InternetCafeMP-Installer.exe —
+# у пользователя не обязан стоять Visual Studio / .NET SDK. Установщик также умеет собирать мод сам (install.ps1, -Build).
+#
+# На раннере нет игры, поэтому:
+#   - BepInEx.dll берётся из официального архива BepInEx 5.4.23.6 (win x64);
+#   - модули UnityEngine — из NuGet-пакета UnityEngine.Modules (compile-only), см. InternetCafeMP.csproj (UseUnityModulesPackage);
+#   - Assembly-CSharp не нужен: мод не использует типы игры напрямую (только рефлексия).
+
+on:
+  push:
+    branches: ['**']
+    paths-ignore:
+      - '**.md'
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write # коммит собранных DLL обратно в ветку
+
+concurrency:
+  group: build-mod-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BEPINEX_VERSION: '5.4.23.6'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Cache BepInEx archive
+        uses: actions/cache@v4
+        with:
+          path: ~/bepinex-${{ env.BEPINEX_VERSION }}
+          key: bepinex-win-x64-${{ env.BEPINEX_VERSION }}
+
+      - name: Download BepInEx ${{ env.BEPINEX_VERSION }} (BepInEx.dll для компиляции)
+        run: |
+          $dir = "$env:USERPROFILE\bepinex-$env:BEPINEX_VERSION"
+          if (-not (Test-Path "$dir\BepInEx\core\BepInEx.dll")) {
+            curl.exe -L --fail --silent --show-error -o bepinex.zip "https://github.com/BepInEx/BepInEx/releases/download/v$env:BEPINEX_VERSION/BepInEx_win_x64_$env:BEPINEX_VERSION.zip"
+            Expand-Archive -Path bepinex.zip -DestinationPath $dir -Force
+          }
+          Get-Item "$dir\BepInEx\core\BepInEx.dll" | Select-Object FullName, Length
+
+      - name: Build (Release)
+        run: >
+          dotnet build InternetCafeMP.csproj -c Release -nologo -v m
+          -p:UseUnityModulesPackage=true
+          "-p:BepInExCoreDir=$env:USERPROFILE\bepinex-$env:BEPINEX_VERSION\BepInEx\core"
+
+      - name: Collect DLLs into Installer/dist
+        run: |
+          New-Item -ItemType Directory -Force -Path Installer/dist | Out-Null
+          Copy-Item -Path bin/Release/InternetCafeMP.dll, bin/Release/LiteNetLib.dll -Destination Installer/dist -Force
+          # Контроль: в bin/Release не должно быть чужих сборок (иначе они попадут в игру и вызовут конфликты)
+          $forbidden = Get-ChildItem bin/Release -File | Where-Object { $_.Name -match '^(0Harmony|BepInEx|UnityEngine|Assembly-CSharp)' }
+          if ($forbidden) { $forbidden | ForEach-Object { Write-Warning "лишняя сборка: $($_.Name)" } }
+          Get-ChildItem Installer/dist | Select-Object Name, Length
+          $version = Select-String -Path Plugin.cs -Pattern 'PluginVersion = "([^"]+)"' | ForEach-Object { $_.Matches[0].Groups[1].Value }
+          "MOD_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: InternetCafeMP-mod-v${{ env.MOD_VERSION }}
+          path: Installer/dist/*.dll
+          if-no-files-found: error
+
+      - name: Commit DLLs to the branch (push only)
+        if: github.event_name == 'push'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Installer/dist/InternetCafeMP.dll Installer/dist/LiteNetLib.dll
+          if (git diff --cached --quiet) {
+            Write-Host "DLL не изменились — коммитить нечего"
+          } else {
+            git commit -m "CI: собранные InternetCafeMP.dll + LiteNetLib.dll (v$env:MOD_VERSION) [skip ci]"
+            git push
+          }

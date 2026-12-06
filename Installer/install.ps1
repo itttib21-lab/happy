@@ -42,6 +42,10 @@
     Перед установкой скопировать сохранения игры в <папка игры>\InternetCafeMP-Backups\<дата>.
 .PARAMETER Build
     Собрать мод из исходников: dotnet build ..\InternetCafeMP.csproj -c Release (нужны .NET SDK и папка репозитория рядом).
+.PARAMETER NoBuild
+    Не пытаться собрать мод из исходников, если InternetCafeMP.dll не найден рядом с установщиком.
+.PARAMETER SourceDir
+    Папка репозитория с InternetCafeMP.csproj (по умолчанию — папка установщика и её предки).
 .PARAMETER Yes
     Не задавать вопросов (для автоматического запуска).
 .PARAMETER WhatIf
@@ -77,6 +81,8 @@ param(
     [switch]$RemoveBepInEx,
     [switch]$BackupSaves,
     [switch]$Build,
+    [switch]$NoBuild,
+    [string]$SourceDir,
     [switch]$Yes,
     [string]$InstallerDir,
     [string]$BepInExVersion = '5.4.23.6',
@@ -534,29 +540,88 @@ function Install-BepInEx {
 # ---------------------------------------------------------------------------------------
 # Мод и LiteNetLib
 # ---------------------------------------------------------------------------------------
+# Путь к InternetCafeMP.csproj: -SourceDir, иначе папка установщика и её предки (до 4 уровней — exe может лежать в Installer\).
+function Find-ModProject {
+    if (-not [string]::IsNullOrWhiteSpace($SourceDir)) {
+        $candidate = Join-Path $SourceDir 'InternetCafeMP.csproj'
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+        throw ("-SourceDir указан, но в нём нет InternetCafeMP.csproj: {0}" -f $SourceDir)
+    }
+    $dir = $InstallerDir
+    for ($depth = 0; $depth -lt 4 -and -not [string]::IsNullOrWhiteSpace($dir); $depth++) {
+        $candidate = Join-Path $dir 'InternetCafeMP.csproj'
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+        $parent = Split-Path -Parent $dir
+        if ($parent -eq $dir) { break }
+        $dir = $parent
+    }
+    return $null
+}
+
+# Инструмент сборки: dotnet (PATH / Program Files\dotnet), иначе MSBuild из VS 2022 (vswhere или типовые пути).
+function Find-BuildTool {
+    $dotnet = Get-Command -Name 'dotnet' -ErrorAction SilentlyContinue
+    if ($dotnet) { return @{ Exe = $dotnet.Source; Kind = 'dotnet' } }
+    $dotnetCandidates = @()
+    if ($env:ProgramFiles) { $dotnetCandidates += (Join-Path $env:ProgramFiles 'dotnet\dotnet.exe') }
+    if (${env:ProgramFiles(x86)}) { $dotnetCandidates += (Join-Path ${env:ProgramFiles(x86)} 'dotnet\dotnet.exe') }
+    foreach ($candidate in $dotnetCandidates) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) { return @{ Exe = $candidate; Kind = 'dotnet' } }
+    }
+
+    $msbuildCandidates = @()
+    $vswhere = $null
+    if (${env:ProgramFiles(x86)}) {
+        $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    }
+    if ($vswhere -and (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
+        try {
+            $found = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' 2>$null | Select-Object -First 1
+            if ($found) { $msbuildCandidates += ([string]$found).Trim() }
+        } catch { }
+    }
+    if ($env:ProgramFiles) {
+        foreach ($edition in @('Community', 'Professional', 'Enterprise', 'BuildTools')) {
+            $msbuildCandidates += (Join-Path $env:ProgramFiles ("Microsoft Visual Studio\2022\{0}\MSBuild\Current\Bin\MSBuild.exe" -f $edition))
+        }
+    }
+    foreach ($candidate in $msbuildCandidates) {
+        if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) { return @{ Exe = $candidate; Kind = 'msbuild' } }
+    }
+    return $null
+}
+
 function Invoke-ModBuild {
     param([string]$GameDir)
-    $repoRoot = Split-Path -Parent $InstallerDir
-    $csproj = Join-Path $repoRoot 'InternetCafeMP.csproj'
-    if (-not (Test-Path -LiteralPath $csproj -PathType Leaf)) {
-        throw ("-Build: рядом с папкой установщика нет InternetCafeMP.csproj ({0}). Запустите установщик из папки Installer\ репозитория." -f $csproj)
+    $csproj = Find-ModProject
+    if (-not $csproj) {
+        throw ("Не найден InternetCafeMP.csproj рядом с установщиком ({0} или предками). Запустите установщик из папки Installer\ репозитория, укажите -SourceDir или положите готовый InternetCafeMP.dll рядом с exe." -f $InstallerDir)
     }
-    $dotnet = Get-Command -Name 'dotnet' -ErrorAction SilentlyContinue
-    if (-not $dotnet) {
-        throw '-Build: не найдена команда dotnet (.NET SDK). Установите VS 2022 (workload «.NET desktop development») или .NET SDK 8+, либо соберите DLL вручную (BUILD.md, §4.1).'
+    $tool = Find-BuildTool
+    if (-not $tool) {
+        throw 'Не найден ни dotnet (.NET SDK 8+), ни MSBuild из Visual Studio 2022. Установите одно из них (BUILD.md §1.1), либо соберите DLL на другой машине / скачайте с GitHub Actions (BUILD.md §4.5).'
     }
-    Write-Step ("Сборка мода: dotnet build -c Release -p:GameDir=`"{0}`"" -f $GameDir)
-    & $dotnet.Source build $csproj -c Release -nologo -v m ('-p:GameDir=' + $GameDir) '-p:CopyToPlugins=false' | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw ("dotnet build завершился с ошибкой (код {0})." -f $LASTEXITCODE) }
+    $repoRoot = Split-Path -Parent $csproj
     $output = Join-Path $repoRoot 'bin\Release'
+    $gameArg = '-p:GameDir=' + $GameDir
+    if ($tool.Kind -eq 'dotnet') {
+        Write-Step ("Сборка мода: dotnet build -c Release `"{0}`"" -f $csproj)
+        & $tool.Exe build $csproj -c Release -nologo -v m $gameArg '-p:CopyToPlugins=false' | Out-Host
+    } else {
+        Write-Step ("Сборка мода: MSBuild -restore -p:Configuration=Release `"{0}`"" -f $csproj)
+        & $tool.Exe $csproj -restore -nologo -v:m '-p:Configuration=Release' $gameArg '-p:CopyToPlugins=false' | Out-Host
+    }
+    $code = $LASTEXITCODE
+    if ($code -ne 0) { throw ("Сборка мода завершилась с ошибкой (код {0}) — см. строки выше." -f $code) }
     if (-not (Test-Path -LiteralPath (Join-Path $output 'InternetCafeMP.dll') -PathType Leaf)) {
-        throw ("dotnet build не создал {0}" -f (Join-Path $output 'InternetCafeMP.dll'))
+        throw ("Сборка прошла, но {0} не создан." -f (Join-Path $output 'InternetCafeMP.dll'))
     }
     Write-Ok "Сборка мода: $output"
     return $output
 }
 
-function Resolve-ModDll {
+# Кандидаты InternetCafeMP.dll в порядке приоритета (без скачивания).
+function Get-ModDllCandidates {
     param([string]$BuildOutput)
     $candidates = @()
     if (-not [string]::IsNullOrWhiteSpace($ModDll)) { $candidates += $ModDll }
@@ -565,15 +630,32 @@ function Resolve-ModDll {
     $candidates += (Join-Path $InstallerDir 'dist\InternetCafeMP.dll')
     $candidates += (Join-Path $InstallerDir 'bin\Release\InternetCafeMP.dll')
     $candidates += (Join-Path (Split-Path -Parent $InstallerDir) 'bin\Release\InternetCafeMP.dll')
-    foreach ($candidate in $candidates) {
-        if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+    return @($candidates | Where-Object { $_ })
+}
+
+# Первый существующий валидный InternetCafeMP.dll из кандидатов или $null.
+function Find-FirstModDll {
+    param([string]$BuildOutput)
+    foreach ($candidate in (Get-ModDllCandidates -BuildOutput $BuildOutput)) {
+        if (Test-Path -LiteralPath $candidate -PathType Leaf) {
             $info = Get-AssemblyInfo -Path $candidate
-            if ($info -and $info.Name -eq 'InternetCafeMP') {
-                Write-Info ("мод: {0} (версия {1})" -f $candidate, $info.Version)
-                return (Resolve-Path -LiteralPath $candidate).Path
-            }
+            if ($info -and $info.Name -eq 'InternetCafeMP') { return (Resolve-Path -LiteralPath $candidate).Path }
             Write-WarnText ("{0} — это не сборка InternetCafeMP (Name='{1}'), пропускаю." -f $candidate, $(if ($info) { $info.Name } else { '?' }))
         }
+    }
+    return $null
+}
+
+function Resolve-ModDll {
+    param([string]$BuildOutput)
+    $local = Find-FirstModDll -BuildOutput $BuildOutput
+    if ($local) {
+        $info = Get-AssemblyInfo -Path $local
+        Write-Info ("мод: {0} (версия {1})" -f $local, $info.Version)
+        return $local
+    }
+    foreach ($candidate in (Get-ModDllCandidates -BuildOutput $BuildOutput)) {
+        Write-Info ("нет: {0}" -f $candidate)
     }
     if (-not $NoDownload -and -not [string]::IsNullOrWhiteSpace($ModReleaseUrl)) {
         $target = Join-Path (New-TempDir) 'InternetCafeMP.dll'
@@ -583,7 +665,7 @@ function Resolve-ModDll {
             if ($info -and $info.Name -eq 'InternetCafeMP') { return $target }
             Write-WarnText 'Скачанный с GitHub файл не является сборкой InternetCafeMP.'
         } catch {
-            Write-WarnText ("Не удалось скачать мод с GitHub Releases ({0}): {1}" -f $ModReleaseUrl, $_.Exception.Message)
+            Write-WarnText ("Скачать мод с GitHub Releases не удалось ({0}): {1}" -f $ModReleaseUrl, $_.Exception.Message)
         }
     }
     return $null
@@ -844,7 +926,7 @@ try {
     Write-Info ("папка игры:            {0}" -f $GameDir)
     Write-Info ("BepInEx {0}:          {1}" -f $BepInExVersion, $(if ($bepInExPresent -and -not $Force) { 'уже установлен (пропуск)' } else { 'установить' }))
     Write-Info ("LiteNetLib {0}:        {1}" -f $LiteNetLibVersion, $(if ($Build) { 'из сборки мода' } else { 'локально или из NuGet' }))
-    Write-Info ("InternetCafeMP.dll:    {0}" -f $(if ($Build) { 'собрать через dotnet build' } else { 'локально или GitHub Releases' }))
+    Write-Info ("InternetCafeMP.dll:    {0}" -f $(if ($Build) { 'собрать из исходников (-Build)' } elseif ($NoBuild) { 'только готовая DLL (без автосборки)' } else { 'готовая DLL рядом / Installer\dist\, иначе автосборка из исходников, иначе GitHub Releases' }))
     Write-Info ("брандмауэр UDP {0}:    {1}" -f $Port, $(if ($NoFirewall) { 'пропуск' } else { 'входящее правило' }))
     Write-Info ("бэкап сохранений:      {0}" -f $(if ($BackupSaves) { 'да' } else { 'нет' }))
     if (-not (Read-Confirm -Prompt 'Продолжить?' -Default $true)) {
@@ -867,8 +949,22 @@ try {
     $buildOutput = $null
     if ($Build) {
         Write-Host ''
-        Write-Step 'Сборка мода из исходников'
+        Write-Step 'Сборка мода из исходников (-Build)'
         $buildOutput = Invoke-ModBuild -GameDir $GameDir
+    } elseif (-not $NoBuild -and -not (Find-FirstModDll -BuildOutput $null)) {
+        # DLL нет рядом с установщиком — пробуем собрать из исходников репозитория (если он рядом).
+        $csproj = Find-ModProject
+        if ($csproj) {
+            Write-Host ''
+            Write-Step 'InternetCafeMP.dll не найден рядом с установщиком — собираю из исходников'
+            try {
+                $buildOutput = Invoke-ModBuild -GameDir $GameDir
+            } catch {
+                Write-WarnText ("Автосборка не удалась: {0}" -f $_.Exception.Message)
+            }
+        } else {
+            Write-WarnText 'InternetCafeMP.dll не найден рядом с установщиком, а исходников (InternetCafeMP.csproj) рядом нет — автосборка невозможна.'
+        }
     }
 
     # --- LiteNetLib ---
@@ -885,8 +981,11 @@ try {
     Write-Step 'InternetCafeMP.dll'
     $modPath = Resolve-ModDll -BuildOutput $buildOutput
     if (-not $modPath) {
-        Write-ErrText 'InternetCafeMP.dll не найден.'
-        Write-ErrText 'Соберите мод (BUILD.md §4.1: dotnet build -c Release) и положите DLL рядом с установщиком, в dist\, или запустите с -Build из папки Installer\ репозитория; либо укажите -ModDll <путь>.'
+        Write-ErrText 'InternetCafeMP.dll не найден: ни рядом с установщиком, ни в dist\, автосборка не удалась/невозможна, GitHub Releases пуст.'
+        Write-Info 'Варианты (любой):'
+        Write-Info '  1. Скачайте готовые DLL: репозиторий на GitHub → Actions → последний запуск «Build mod (Windows)» → артефакт InternetCafeMP-mod-v* (или папка Installer\dist\ в ветке). Положите обе DLL рядом с InternetCafeMP-Installer.exe.'
+        Write-Info '  2. Запустите установщик из папки Installer\ клонированного репозитория — он соберёт мод сам (нужны .NET SDK 8+ или VS 2022).'
+        Write-Info '  3. Соберите вручную: dotnet build -c Release (BUILD.md §4.1) и запустите с -ModDll <путь\к\InternetCafeMP.dll>.'
         exit 4
     }
 

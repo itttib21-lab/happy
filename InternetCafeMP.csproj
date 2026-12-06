@@ -44,20 +44,17 @@
   <!--
     Ссылки на BepInEx и Unity. Copy Local = False (<Private>false</Private>) — эти сборки предоставляет игра/BepInEx,
     копировать их в plugins нельзя (иначе конфликты сборок).
+    Два режима:
+      * по умолчанию (локально, игра установлена) — ссылки на DLL из папки игры: $(ManagedDir) и $(BepInExCoreDir);
+      * UseUnityModulesPackage=true (CI, игры нет) — модули UnityEngine из NuGet-пакета UnityEngine.Modules
+        (только compile), BepInEx.dll — из скачанного архива BepInEx через -p:BepInExCoreDir=...; Assembly-CSharp не нужен
+        (мод не использует типы игры напрямую — только рефлексия).
     Список модулей UnityEngine — ровно те, что использует код: Animator (AnimationModule), AudioSource (AudioModule),
     Collider/Rigidbody (PhysicsModule), TextMesh (TextRenderingModule), GUI/GUILayout (IMGUIModule), Input (InputLegacyModule),
     остальное — CoreModule. Если компилятор сообщит CS0012 «type ... is defined in an assembly that is not referenced» —
     добавьте модуль из текста ошибки.
   -->
-  <ItemGroup>
-    <Reference Include="BepInEx">
-      <HintPath>$(BepInExCoreDir)\BepInEx.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
-    <Reference Include="Assembly-CSharp">
-      <HintPath>$(ManagedDir)\Assembly-CSharp.dll</HintPath>
-      <Private>false</Private>
-    </Reference>
+  <ItemGroup Condition="'$(UseUnityModulesPackage)' != 'true'">
     <Reference Include="UnityEngine">
       <HintPath>$(ManagedDir)\UnityEngine.dll</HintPath>
       <Private>false</Private>
@@ -88,6 +85,23 @@
     </Reference>
     <Reference Include="UnityEngine.InputLegacyModule">
       <HintPath>$(ManagedDir)\UnityEngine.InputLegacyModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- Код игры напрямую не используется (всё через рефлексию), поэтому ссылка условная: без установленной игры сборка проходит. -->
+    <Reference Include="Assembly-CSharp" Condition="Exists('$(ManagedDir)\Assembly-CSharp.dll')">
+      <HintPath>$(ManagedDir)\Assembly-CSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(UseUnityModulesPackage)' == 'true'">
+    <!-- Compile-only ссылки на модули UnityEngine (версия близка к Unity 2020.3 игры; API, который использует мод, стабилен). -->
+    <PackageReference Include="UnityEngine.Modules" Version="2022.3.14" IncludeAssets="compile" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="BepInEx">
+      <HintPath>$(BepInExCoreDir)\BepInEx.dll</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>

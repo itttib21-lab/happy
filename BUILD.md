@@ -245,7 +245,13 @@ dotnet build -c Release -p:GameDir="D:\SteamLibrary\steamapps\common\Internet Ca
 5. Кладёт **LiteNetLib.dll 1.3.5** (из папки установщика / `dist\` / `bin\Release`, иначе из NuGet-пакета) и **InternetCafeMP.dll** (из папки установщика / `dist\` / `bin\Release`, иначе с GitHub Releases) в `BepInEx\plugins\InternetCafeMP\`. Устаревшие копии в корне `plugins` удаляет.
 6. Добавляет правило брандмауэра «InternetCafeMP UDP 7777» (входящий UDP) — то, что в §5.2 делается вручную.
 
-Откуда берётся `InternetCafeMP.dll`: exe **не собирает** мод. Положите рядом с ним результат `dotnet build` (§4.1) — файлы `InternetCafeMP.dll` и `LiteNetLib.dll` из `bin\Release\` (или в `Installer\dist\`). Если запустить `InternetCafeMP-Installer.exe -Build` из папки `Installer\` репозитория, он соберёт мод сам (`dotnet build ..\InternetCafeMP.csproj`), если установлен .NET SDK / VS 2022.
+Откуда берётся `InternetCafeMP.dll` (по порядку):
+1. **`Installer\dist\`** — готовые DLL, которые собирает GitHub Actions (workflow `.github/workflows/build-mod.yml`) и коммитит в ветку после каждого push. Клонировали/скачали репозиторий — DLL уже на месте, ничего собирать не нужно. Те же DLL доступны как артефакт `InternetCafeMP-mod-v*` на вкладке **Actions**.
+2. **Рядом с exe** — `InternetCafeMP.dll` и `LiteNetLib.dll` (например, из `bin\Release\` после `dotnet build`, §4.1), или ключи `-ModDll`/`-LiteNetLibDll`.
+3. **Автосборка**: если DLL нет, а рядом с установщиком (или у его предков) лежит `InternetCafeMP.csproj`, установщик сам выполняет сборку (`dotnet build` из .NET SDK 8+ или `MSBuild.exe` из VS 2022 — ищется через `vswhere`) с `-p:GameDir=<папка игры>`, и берёт `bin\Release\*.dll`. Явно: `-Build`; отключить: `-NoBuild`; другая папка исходников: `-SourceDir`.
+4. **GitHub Releases** — `https://github.com/itttib21-lab/happy/releases/latest/download/InternetCafeMP.dll` (если релиз опубликован).
+
+Сборка в CI идёт без игры: `BepInEx.dll` берётся из официального архива, модули UnityEngine — из NuGet-пакета `UnityEngine.Modules` (`-p:UseUnityModulesPackage=true` в `InternetCafeMP.csproj`), `Assembly-CSharp` не нужен (мод использует только рефлексию).
 
 | Ключ | Смысл |
 |---|---|
