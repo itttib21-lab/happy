@@ -11,9 +11,6 @@ name: Build mod (Windows)
 
 on:
   push:
-    branches: ['**']
-    paths-ignore:
-      - '**.md'
   pull_request:
   workflow_dispatch:
 
@@ -45,7 +42,7 @@ jobs:
           path: ~/bepinex-${{ env.BEPINEX_VERSION }}
           key: bepinex-win-x64-${{ env.BEPINEX_VERSION }}
 
-      - name: Download BepInEx ${{ env.BEPINEX_VERSION }} (BepInEx.dll для компиляции)
+      - name: Download BepInEx (BepInEx.dll для компиляции)
         run: |
           $dir = "$env:USERPROFILE\bepinex-$env:BEPINEX_VERSION"
           if (-not (Test-Path "$dir\BepInEx\core\BepInEx.dll")) {
