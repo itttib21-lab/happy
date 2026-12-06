@@ -1,0 +1,201 @@
+name: Build mod (Windows)
+
+# Собирает InternetCafeMP.dll + LiteNetLib.dll на GitHub (Windows), кладёт их в Installer/dist/ прямо в ветку
+# и в артефакт. Так DLL можно просто скачать (или клонировать репозиторий) и запустить Installer\InternetCafeMP-Installer.exe —
+# у пользователя не обязан стоять Visual Studio / .NET SDK. Установщик также умеет собирать мод сам (install.ps1, -Build).
+#
+# На раннере нет игры, поэтому:
+#   - BepInEx.dll берётся из официального архива BepInEx 5.4.23.6 (win x64);
+#   - модули UnityEngine — из NuGet-пакета UnityEngine.Modules (compile-only), см. InternetCafeMP.csproj (UseUnityModulesPackage);
+#   - Assembly-CSharp не нужен: мод не использует типы игры напрямую (только рефлексия).
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write # коммит собранных DLL обратно в ветку
+
+concurrency:
+  group: build-mod-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BEPINEX_VERSION: '5.4.23.6'
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Cache BepInEx archive
+        uses: actions/cache@v4
+        with:
+          path: ~/bepinex-${{ env.BEPINEX_VERSION }}
+          key: bepinex-win-x64-${{ env.BEPINEX_VERSION }}
+
+      - name: Download BepInEx (BepInEx.dll для компиляции)
+        run: |
+          $dir = "$env:USERPROFILE\bepinex-$env:BEPINEX_VERSION"
+          if (-not (Test-Path "$dir\BepInEx\core\BepInEx.dll")) {
+            curl.exe -L --fail --silent --show-error -o bepinex.zip "https://github.com/BepInEx/BepInEx/releases/download/v$env:BEPINEX_VERSION/BepInEx_win_x64_$env:BEPINEX_VERSION.zip"
+            Expand-Archive -Path bepinex.zip -DestinationPath $dir -Force
+          }
+          Get-Item "$dir\BepInEx\core\BepInEx.dll" | Select-Object FullName, Length
+
+      - name: Build (Release)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path ci-logs | Out-Null
+          dotnet build InternetCafeMP.csproj -c Release -nologo -v m `
+            -p:UseUnityModulesPackage=true `
+            "-p:BepInExCoreDir=$env:USERPROFILE\bepinex-$env:BEPINEX_VERSION\BepInEx\core" `
+            2>&1 | Tee-Object -FilePath ci-logs/build.log
+          "BUILD_EXIT=$LASTEXITCODE" | Tee-Object -FilePath ci-logs/build.log -Append
+          exit $LASTEXITCODE
+
+      - name: Collect DLLs into Installer/dist
+        run: |
+          New-Item -ItemType Directory -Force -Path Installer/dist | Out-Null
+          Copy-Item -Path bin/Release/InternetCafeMP.dll, bin/Release/LiteNetLib.dll -Destination Installer/dist -Force
+
+          # Важно для Unity Mono: из NuGet-пакета LiteNetLib берём «родной» для .NET Framework вариант
+          # (lib/net4xx — ссылается на mscorlib/System), а не lib/netstandard2.0 (нужен фасад netstandard.dll).
+          # Порядок перебора — ровно как в Installer/install.ps1 (Resolve-LiteNetLibDll), чтобы CI и установщик
+          # ставили один и тот же файл. Ссылка InternetCafeMP.dll -> LiteNetLib 1.3.5.0 одинакова для всех вариантов,
+          # поэтому достаточно положить рядом «правильный» LiteNetLib.dll.
+          $liteRoot = Join-Path $env:USERPROFILE '.nuget\packages\litenetlib\1.3.5\lib'
+          $preference = @('net472', 'net471', 'net47', 'net462', 'net461', 'net46', 'net452', 'net45', 'net40', 'netstandard2.0', 'netstandard1.1')
+          $liteLib = $null
+          foreach ($framework in $preference) {
+            $probe = Join-Path $liteRoot ('{0}\LiteNetLib.dll' -f $framework)
+            if (Test-Path -LiteralPath $probe -PathType Leaf) { $liteLib = $probe; Write-Host "LiteNetLib.dll: lib/$framework"; break }
+          }
+          if ($liteLib) {
+            Copy-Item -LiteralPath $liteLib -Destination Installer/dist/LiteNetLib.dll -Force
+          } else {
+            Write-Warning "В пакете LiteNetLib не найдено lib/*/LiteNetLib.dll — оставлен вариант из bin/Release"
+          }
+
+          # Контроль: в bin/Release не должно быть чужих сборок (иначе они попадут в игру и вызовут конфликты)
+          $forbidden = Get-ChildItem bin/Release -File | Where-Object { $_.Name -match '^(0Harmony|BepInEx|UnityEngine|Assembly-CSharp)' }
+          if ($forbidden) { $forbidden | ForEach-Object { Write-Warning "лишняя сборка: $($_.Name)" } }
+          Get-ChildItem Installer/dist | Select-Object Name, Length
+          $version = Select-String -Path Plugin.cs -Pattern 'PluginVersion = "([^"]+)"' | ForEach-Object { $_.Matches[0].Groups[1].Value }
+          "MOD_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: InternetCafeMP-mod-v${{ env.MOD_VERSION }}
+          path: Installer/dist/*.dll
+          if-no-files-found: error
+
+      - name: Commit DLLs to the branch (push only, when sources changed)
+        if: github.event_name == 'push' && success()
+        shell: pwsh
+        run: |
+          # Коммитим DLL только если изменился отпечаток исходников (*.cs, *.csproj) — иначе любой push
+          # (например, правка только документации) добавлял бы в историю лишний коммит. Отпечаток считается
+          # по содержимому файлов, поэтому не зависит от глубины клонирования (checkout по умолчанию
+          # клонирует только последний коммит, и diff по хешу предыдущего коммита там невозможен).
+          $root = (Get-Location).Path
+          $files = Get-ChildItem -Path $root -Recurse -File -Include *.cs, *.csproj |
+            Where-Object { $_.FullName -notlike "$root\bin\*" -and $_.FullName -notlike "$root\obj\*" -and $_.FullName -notlike "$root\Installer\build\*" } |
+            Sort-Object FullName
+          $sb = [System.Text.StringBuilder]::new()
+          foreach ($file in $files) {
+            [void]$sb.Append($file.FullName.Substring($root.Length)).Append("`n")
+            [void]$sb.Append([System.IO.File]::ReadAllText($file.FullName)).Append("`n")
+          }
+          $sha = [System.Security.Cryptography.SHA256]::Create()
+          $hash = [BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($sb.ToString()))).Replace('-', '').Substring(0, 16)
+          $sha.Dispose()
+
+          $hashFile = 'Installer/dist/.source-hash'
+          $stored = ''
+          if (Test-Path $hashFile) { $stored = (Get-Content -Path $hashFile -Raw).Trim() }
+          if ($stored -eq $hash) {
+            Write-Host "Исходники не менялись (отпечаток $hash) — DLL не коммитим"
+            exit 0
+          }
+          Set-Content -Path $hashFile -Value $hash -NoNewline -Encoding ascii
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Installer/dist/InternetCafeMP.dll Installer/dist/LiteNetLib.dll Installer/dist/.source-hash
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "DLL не изменились — коммитить нечего"
+          } else {
+            git commit -m "CI: собранные InternetCafeMP.dll + LiteNetLib.dll (v$env:MOD_VERSION) [skip ci]"
+            git push
+          }
+
+      - name: Publish GitHub Release (commits marked [release] only)
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, '[release]')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "v$env:MOD_VERSION"
+          $head = (git rev-parse HEAD).Trim()
+          $notes = @"
+          Собрано автоматически (GitHub Actions, windows-latest). Состав релиза:
+          * **InternetCafeMP.dll** — мод (v$env:MOD_VERSION, протокол 2);
+          * **LiteNetLib.dll** 1.3.5 — сетевая библиотека (обязательна рядом с модом).
+
+          Установка: запустите `Installer\InternetCafeMP-Installer.exe` — он сам скачает `InternetCafeMP.dll` из этого релиза
+          (или возьмёт DLL из `Installer\dist\`), поставит BepInEx 5.4.23.6 и скопирует всё в папку игры.
+          Те же файлы лежат в ветке: `Installer\dist\`, и в артефакте `InternetCafeMP-mod-v$env:MOD_VERSION` на вкладке Actions.
+          "@
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host "Релиз $tag уже существует — обновляю файлы"
+            gh release upload $tag Installer/dist/InternetCafeMP.dll Installer/dist/LiteNetLib.dll --clobber --repo $env:GITHUB_REPOSITORY
+          } else {
+            gh release create $tag Installer/dist/InternetCafeMP.dll Installer/dist/LiteNetLib.dll --target $head --title "Internet Cafe MP $tag" --notes $notes --repo $env:GITHUB_REPOSITORY
+          }
+          if ($LASTEXITCODE -ne 0) { throw "Не удалось опубликовать релиз $tag" }
+          gh release view $tag --json tagName,isDraft,isPrerelease,assets --repo $env:GITHUB_REPOSITORY
+
+      # Диагностика: какие TFM-папки лежат внутри NuGet-пакетов Unity (чтобы понимать раскладку ссылок).
+      - name: NuGet package layout diagnostics
+        if: failure() && github.event_name == 'push'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path ci-logs | Out-Null
+          $root = Join-Path $env:USERPROFILE '.nuget\packages'
+          "nuget root: $root" | Out-File ci-logs/nuget-layout.txt -Encoding utf8
+          if (Test-Path $root) {
+            Get-ChildItem $root -Directory | ForEach-Object { $_.Name } | Out-File ci-logs/nuget-layout.txt -Append -Encoding utf8
+            "" | Out-File ci-logs/nuget-layout.txt -Append -Encoding utf8
+            Get-ChildItem $root -Directory -Filter 'unityengine*' | ForEach-Object {
+              Get-ChildItem $_.FullName -Recurse -File -Filter '*.dll' | ForEach-Object { $_.FullName }
+            } | Out-File ci-logs/nuget-layout.txt -Append -Encoding utf8
+          } else { "папка пакетов не найдена" | Out-File ci-logs/nuget-layout.txt -Append -Encoding utf8 }
+
+      # Лог сборки коммитится в ветку ТОЛЬКО при ошибке: его можно прочитать прямо в репозитории,
+      # даже если скачивание логов Actions недоступно. При успехе ветка не засоряется.
+      - name: Publish build log to the branch (on failure, push only)
+        if: failure() && github.event_name == 'push'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path ci-logs | Out-Null
+          if (-not (Test-Path ci-logs/build.log)) { "build.log не создан" | Out-File -FilePath ci-logs/build.log -Encoding utf8 }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A ci-logs
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git commit -m "CI: лог сборки [skip ci]"
+            git push
+          } else { Write-Host "лог не изменился" }

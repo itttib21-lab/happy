@@ -1,0 +1,21 @@
+# .NET / Visual Studio
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# Не коммитим собранные/чужие сборки (BepInEx, UnityEngine, LiteNetLib — ставятся из игры и NuGet)
+**/BepInEx.dll
+**/0Harmony.dll
+**/UnityEngine*.dll
+**/Assembly-CSharp.dll
+**/LiteNetLib.dll
+
+# Сгенерированный заголовок установщика (build_exe.py создаёт его заново)
+Installer/build/
+__pycache__/
+# ...кроме собранных CI DLL в Installer/dist (их кладёт GitHub Actions / установщик берёт их отсюда)
+!Installer/dist/LiteNetLib.dll

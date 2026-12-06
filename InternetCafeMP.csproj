@@ -1,0 +1,115 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Internet Cafe MP — проект плагина BepInEx 5 для Internet Cafe Simulator 2 (Unity Mono).
+    Сборка:  dotnet build -c Release
+              dotnet build -c Release -p:GameDir="D:\Steam\steamapps\common\Internet Cafe Simulator 2" -p:CopyToPlugins=true
+    Требования: VS 2022 (workload ".NET desktop development" + ".NET Framework 4.7.2 targeting pack") или .NET SDK 8+ на Windows.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <AssemblyName>InternetCafeMP</AssemblyName>
+    <RootNamespace>InternetCafeMP</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <Deterministic>true</Deterministic>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+
+    <!-- Папка установленной игры (Steam по умолчанию). Переопределяется ключом -p:GameDir=... -->
+    <GameDir Condition="'$(GameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Internet Cafe Simulator 2</GameDir>
+    <ManagedDir>$(GameDir)\Internet Cafe Simulator 2_Data\Managed</ManagedDir>
+    <BepInExCoreDir>$(GameDir)\BepInEx\core</BepInExCoreDir>
+
+    <!-- После Build копировать InternetCafeMP.dll + LiteNetLib.dll в BepInEx/plugins (вкл.: -p:CopyToPlugins=true). -->
+    <CopyToPlugins Condition="'$(CopyToPlugins)' == ''">false</CopyToPlugins>
+    <PluginsDir>$(GameDir)\BepInEx\plugins\InternetCafeMP</PluginsDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- LiteNetLib 1.3.5 — последняя ветка 1.x (net471/netstandard2.0). Ветка 2.x (net8.0/netstandard2.1, другая структура API) для Unity Mono НЕ подходит.
+         DLL попадает в bin\...\LiteNetLib.dll и копируется в plugins рядом с модом. -->
+    <PackageReference Include="LiteNetLib" Version="1.3.5" />
+
+    <!-- HarmonyX (NuGet ID: Lib.Harmony). Только для компиляции: ExcludeAssets="runtime" — чтобы 0Harmony.dll НЕ попал в bin/plugins.
+         В рантайме используется BepInEx/core/0Harmony.dll. -->
+    <PackageReference Include="Lib.Harmony" Version="2.4.3" ExcludeAssets="runtime" />
+
+  </ItemGroup>
+
+  <!--
+    Ссылки на BepInEx и Unity. Copy Local = False (<Private>false</Private>) — эти сборки предоставляет игра/BepInEx,
+    копировать их в plugins нельзя (иначе конфликты сборок).
+    Два режима:
+      * по умолчанию (локально, игра установлена) — ссылки на DLL из папки игры: $(ManagedDir) и $(BepInExCoreDir);
+      * UseUnityModulesPackage=true (CI, игры нет) — модули UnityEngine из NuGet-пакета UnityEngine.Modules
+        (только compile), BepInEx.dll — из скачанного архива BepInEx через -p:BepInExCoreDir=...; Assembly-CSharp не нужен
+        (мод не использует типы игры напрямую — только рефлексия).
+    Список модулей UnityEngine — ровно те, что использует код: Animator (AnimationModule), AudioSource (AudioModule),
+    Collider/Rigidbody (PhysicsModule), TextMesh (TextRenderingModule), GUI/GUILayout (IMGUIModule), Input (InputLegacyModule),
+    остальное — CoreModule. Если компилятор сообщит CS0012 «type ... is defined in an assembly that is not referenced» —
+    добавьте модуль из текста ошибки.
+  -->
+  <ItemGroup Condition="'$(UseUnityModulesPackage)' != 'true'">
+    <Reference Include="UnityEngine">
+      <HintPath>$(ManagedDir)\UnityEngine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(ManagedDir)\UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.AnimationModule">
+      <HintPath>$(ManagedDir)\UnityEngine.AnimationModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.AudioModule">
+      <HintPath>$(ManagedDir)\UnityEngine.AudioModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.PhysicsModule">
+      <HintPath>$(ManagedDir)\UnityEngine.PhysicsModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.TextRenderingModule">
+      <HintPath>$(ManagedDir)\UnityEngine.TextRenderingModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.IMGUIModule">
+      <HintPath>$(ManagedDir)\UnityEngine.IMGUIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.InputLegacyModule">
+      <HintPath>$(ManagedDir)\UnityEngine.InputLegacyModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- Код игры напрямую не используется (всё через рефлексию), поэтому ссылка условная: без установленной игры сборка проходит. -->
+    <Reference Include="Assembly-CSharp" Condition="Exists('$(ManagedDir)\Assembly-CSharp.dll')">
+      <HintPath>$(ManagedDir)\Assembly-CSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(UseUnityModulesPackage)' == 'true'">
+    <!-- Compile-only ссылки на модули UnityEngine (версия близка к Unity 2020.3 игры; API, который использует мод, стабилен). -->
+    <PackageReference Include="UnityEngine.Modules" Version="2021.3.33" IncludeAssets="compile" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="BepInEx">
+      <HintPath>$(BepInExCoreDir)\BepInEx.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- Автокопирование в BepInEx/plugins после успешной сборки (только при CopyToPlugins=true). -->
+  <Target Name="CopyToBepInExPlugins" AfterTargets="Build" Condition="'$(CopyToPlugins)' == 'true'">
+    <MakeDir Directories="$(PluginsDir)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(PluginsDir)" />
+    <Copy SourceFiles="$(OutDir)LiteNetLib.dll" DestinationFolder="$(PluginsDir)" />
+    <Message Importance="high" Text="InternetCafeMP: скопировано в $(PluginsDir)" />
+  </Target>
+
+</Project>
