@@ -44,6 +44,18 @@ namespace InternetCafeMP
         public static NetworkManager Instance { get; private set; }
 
         /// <summary>
+        /// Ключ подключения LiteNetLib: клиент передаёт его в <c>Connect</c>, хост сверяет в <c>AcceptIfKey</c>.
+        /// Единственный источник ключа в моде — на хосте и клиенте он всегда одинаков.
+        /// </summary>
+        public const string ConnectionKey = "InternetCafeMP";
+
+        /// <summary>
+        /// Человекочитаемое описание последнего разрыва связи или неудачной попытки подключения
+        /// (для журнала в окне мода и для BepInEx/LogOutput.log).
+        /// </summary>
+        public string LastDisconnectDescription { get; private set; }
+
+        /// <summary>
         /// Текущая роль в сессии (None / Host / Client).
         /// </summary>
         public NetworkRole Role { get; private set; } = NetworkRole.None;
@@ -214,7 +226,8 @@ namespace InternetCafeMP
 
             Role = NetworkRole.Host;
             _connectedPeers.Clear();
-            _logger.LogInfo($"[NetworkManager] Host запущен на порту {port}.");
+            LastDisconnectDescription = null;
+            _logger.LogInfo($"[NetworkManager] Host запущен: порт {port} (сокет слушает {_netManager.LocalPort}), ключ \"{ConnectionKey}\", максимум игроков {_config.MaxPlayers.Value}.");
             return true;
         }
 
@@ -257,7 +270,8 @@ namespace InternetCafeMP
 
             Role = NetworkRole.Client;
             ServerPeer = null;
-            _netManager.Connect(ip, port, "InternetCafeMP");
+            LastDisconnectDescription = null;
+            _netManager.Connect(ip, port, ConnectionKey);
             _logger.LogInfo($"[NetworkManager] Подключение к {ip}:{port}...");
             return true;
         }
@@ -444,6 +458,7 @@ namespace InternetCafeMP
         /// </summary>
         private void SubscribeListener()
         {
+            _listener.ConnectionRequestEvent += OnConnectionRequest; // без этого хост не отвечает клиентам
             _listener.PeerConnectedEvent += OnPeerConnected;
             _listener.PeerDisconnectedEvent += OnPeerDisconnected;
             _listener.NetworkReceiveEvent += OnNetworkReceive;
@@ -457,6 +472,7 @@ namespace InternetCafeMP
         {
             if (_listener != null)
             {
+                _listener.ConnectionRequestEvent -= OnConnectionRequest;
                 _listener.PeerConnectedEvent -= OnPeerConnected;
                 _listener.PeerDisconnectedEvent -= OnPeerDisconnected;
                 _listener.NetworkReceiveEvent -= OnNetworkReceive;
@@ -483,6 +499,48 @@ namespace InternetCafeMP
                 Type = EventType.PeerConnected,
                 Peer = peer
             });
+        }
+
+        /// <summary>
+        /// Обработчик входящего запроса на подключение (значим только у хоста).
+        /// Критично: в LiteNetLib 1.x <see cref="EventBasedNetListener.OnConnectionRequest"/> вызывает
+        /// <c>ConnectionRequestEvent</c> только если на него кто-то подписан, иначе запрос молча выбрасывается —
+        /// клиент не получает ни подтверждения, ни отказа и ждёт до таймаута («хост не ответил»).
+        /// Метод вызывается из <c>PollEvents()</c>, то есть в главном потоке Unity.
+        /// </summary>
+        /// <param name="request">Запрос на подключение от удалённого пира.</param>
+        private void OnConnectionRequest(ConnectionRequest request)
+        {
+            if (request == null)
+            {
+                return;
+            }
+
+            string remote = request.RemoteEndPoint != null ? request.RemoteEndPoint.ToString() : "?";
+
+            if (Role != NetworkRole.Host)
+            {
+                _logger.LogWarning($"[NetworkManager] Запрос на подключение от {remote} отклонён: мы не хост (Role={Role}).");
+                request.Reject();
+                return;
+            }
+
+            int maxClients = Math.Max(0, _config.MaxPlayers.Value - 1);
+            if (_connectedPeers.Count >= maxClients)
+            {
+                _logger.LogWarning($"[NetworkManager] Запрос от {remote} отклонён: лимит игроков {_config.MaxPlayers.Value} (уже клиентов: {_connectedPeers.Count}).");
+                request.Reject();
+                return;
+            }
+
+            NetPeer peer = request.AcceptIfKey(ConnectionKey);
+            if (peer == null)
+            {
+                _logger.LogWarning($"[NetworkManager] Запрос от {remote} отклонён: ключ не \"{ConnectionKey}\" (другой мод или другая версия).");
+                return;
+            }
+
+            _logger.LogInfo($"[NetworkManager] Запрос на подключение от {remote} ПРИНЯТ (peerId={peer.GetPeerId()}).");
         }
 
         /// <summary>
@@ -612,8 +670,9 @@ namespace InternetCafeMP
             }
 
             string reason = info.Reason.ToString();
+            LastDisconnectDescription = DescribeDisconnect(info.Reason);
 
-            _logger.LogInfo($"[NetworkManager] Пир отключился id={peer.GetPeerId()} {peer.GetEndPointString()} reason={reason}.");
+            _logger.LogInfo($"[NetworkManager] Пир отключился id={peer.GetPeerId()} {peer.GetEndPointString()} reason={reason} — {LastDisconnectDescription}.");
 
             if (Role == NetworkRole.Host)
             {
@@ -630,6 +689,46 @@ namespace InternetCafeMP
                     OnDisconnectedFromServer?.Invoke();
                     Stop();
                 }
+            }
+        }
+
+        /// <summary>
+        /// Расшифровывает <see cref="DisconnectReason"/> в понятный пользователю текст.
+        /// Сравнение идёт по именам элементов, чтобы код не зависел от набора значений enum в конкретной
+        /// версии LiteNetLib (1.3.x).
+        /// </summary>
+        /// <param name="reason">Причина разрыва из <see cref="DisconnectInfo"/>.</param>
+        /// <returns>Текст для журнала и окна мода.</returns>
+        private static string DescribeDisconnect(DisconnectReason reason)
+        {
+            switch (reason.ToString())
+            {
+                case "ConnectionFailed":
+                    return "хост не ответил на запрос подключения (сервер не запущен, неверный IP/порт, блокирует брандмауэр или Radmin VPN)";
+                case "HostNoResponse":
+                    return "хост перестал отвечать (keep-alive не приходит)";
+                case "Timeout":
+                    return "превышено время ожидания ответа хоста";
+                case "ConnectionRejected":
+                    return "хост отклонил подключение (ключ, версия протокола или лимит игроков)";
+                case "InvalidProtocol":
+                    return "несовпадение версии протокола LiteNetLib";
+                case "HostUnreachable":
+                    return "хост недоступен (нет маршрута — проверьте Radmin VPN)";
+                case "NetworkUnreachable":
+                    return "сеть недоступна";
+                case "ConnectionNotFound":
+                    return "соединение не найдено";
+                case "ReconnectFail":
+                    return "не удалось переподключиться";
+                case "OutgoingQueueIsFull":
+                    return "переполнена очередь отправки";
+                case "RemoteConnectionClose":
+                    return "удалённая сторона закрыла соединение";
+                case "DisconnectPeerCalled":
+                    return "отключение инициировано одной из сторон";
+                default:
+                    return reason.ToString();
             }
         }
 

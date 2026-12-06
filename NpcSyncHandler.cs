@@ -1692,8 +1692,8 @@ namespace InternetCafeMP
         }
 
         /// <summary>
-        /// Ищет MonoBehaviour-класс по простому имени (без namespace) — сначала точное AccessTools.TypeByName,
-        /// затем перебор загруженных сборок с приоритетом Assembly-CSharp.
+        /// Ищет MonoBehaviour-класс по простому имени (без namespace) — сначала точное совпадение по полному
+        /// имени (<see cref="FindTypeQuiet"/>), затем перебор загруженных сборок с приоритетом Assembly-CSharp.
         /// </summary>
         /// <param name="name">Простое имя класса.</param>
         /// <returns>Тип или null.</returns>
@@ -1835,6 +1835,45 @@ namespace InternetCafeMP
         }
 
         /// <summary>
+        /// Тихий поиск типа по имени. Отличается от <c>AccessTools.TypeByName</c> тем, что не пишет в лог
+        /// предупреждение «Could not find type named …» на каждого несовпавшего кандидата — иначе
+        /// BepInEx/LogOutput.log заполняется десятками строк HarmonyX и по нему невозможно искать настоящие ошибки.
+        /// Поддерживает полное имя с namespace; простые имена ищет вызывающий код перебором сборок.
+        /// </summary>
+        /// <param name="name">Имя типа (простое или полное).</param>
+        /// <returns>Тип или null.</returns>
+        private static Type FindTypeQuiet(string name)
+        {
+            if (string.IsNullOrEmpty(name) || name.IndexOf('.') < 0)
+            {
+                return null;
+            }
+
+            try
+            {
+                Type direct = Type.GetType(name);
+                if (direct != null && direct.IsClass && !IsOurType(direct))
+                {
+                    return direct;
+                }
+            }
+            catch
+            {
+                // имя может быть некорректным для Type.GetType — это штатный путь «не найдено»
+            }
+
+            foreach (Type candidate in AllTypes)
+            {
+                if (candidate.FullName == name)
+                {
+                    return candidate;
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
         /// Общая реализация поиска типа по имени.
         /// </summary>
         /// <param name="name">Простое имя класса.</param>
@@ -1847,7 +1886,7 @@ namespace InternetCafeMP
                 return null;
             }
 
-            Type exact = AccessTools.TypeByName(name);
+            Type exact = FindTypeQuiet(name);
             if (exact != null && (!monoBehaviourOnly || typeof(MonoBehaviour).IsAssignableFrom(exact)))
             {
                 return exact;
@@ -1933,6 +1972,11 @@ namespace InternetCafeMP
                 int count = 0;
                 foreach (Type type in MonoBehaviourTypes)
                 {
+                    if (type == null || IsOurType(type))
+                    {
+                        continue;
+                    }
+
                     string name = type.Name;
                     if (name.IndexOf("Customer", StringComparison.OrdinalIgnoreCase) < 0
                         && name.IndexOf("Npc", StringComparison.OrdinalIgnoreCase) < 0
@@ -2275,7 +2319,8 @@ namespace InternetCafeMP
                    || assemblyName.StartsWith("Unity", StringComparison.Ordinal)
                    || assemblyName.StartsWith("BepInEx", StringComparison.Ordinal)
                    || assemblyName.StartsWith("0Harmony", StringComparison.Ordinal)
-                   || assemblyName.StartsWith("LiteNetLib", StringComparison.Ordinal);
+                   || assemblyName.StartsWith("LiteNetLib", StringComparison.Ordinal)
+                   || assemblyName == "InternetCafeMP"; // свой мод игровыми классами не считаем
         }
 
         /// <summary>

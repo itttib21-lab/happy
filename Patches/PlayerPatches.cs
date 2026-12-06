@@ -37,7 +37,7 @@ namespace InternetCafeMP
         {
             foreach (string name in PlayerTypeNames)
             {
-                Type type = AccessTools.TypeByName(name);
+                Type type = NpcGameBridge.FindGameType(name);
                 if (type != null)
                 {
                     log.LogInfo($"[PlayerPatches] Найден тип игрока: {type.FullName}.");

@@ -910,9 +910,15 @@ namespace InternetCafeMP
         {
             bool neverConnected = _connectPending;
             _connectPending = false;
+            string reason = _net.LastDisconnectDescription;
+            if (string.IsNullOrEmpty(reason))
+            {
+                reason = "хост не ответил";
+            }
+
             AppendLog(neverConnected
-                ? $"Не удалось подключиться к {_connectTarget}: хост не ответил (причина — в логе BepInEx, строка NetworkManager «Пир отключился … reason=»). Проверьте IP, порт, Radmin VPN и правило брандмауэра UDP 7777 на хосте."
-                : "Соединение с хостом потеряно. Синхронизация остановлена; мир останется в том состоянии, в котором вы его видели.");
+                ? $"Не удалось подключиться к {_connectTarget}: {reason}. Проверьте: 1) на хосте нажато «Создать сервер» (в его логе есть строка «Host запущен»); 2) IP взят из Radmin VPN (26.x.x.x), порт {Config.DefaultPort.Value}; 3) на хосте разрешён входящий UDP {Config.DefaultPort.Value} (правило «InternetCafeMP UDP {Config.DefaultPort.Value}»); 4) обе машины в одной сети Radmin VPN."
+                : $"Соединение с хостом потеряно ({reason}). Синхронизация остановлена; мир останется в том состоянии, в котором вы его видели.");
         }
 
         /// <summary>
@@ -1001,7 +1007,7 @@ namespace InternetCafeMP
 
             _connectPending = false;
             _net.Stop();
-            AppendLog($"Не удалось подключиться к {_connectTarget} (таймаут {ConnectTimeoutSeconds:0} с). Проверьте IP, порт и что хост запущен в той же сети Radmin VPN.");
+            AppendLog($"Не удалось подключиться к {_connectTarget} (таймаут {ConnectTimeoutSeconds:0} с, ответа хоста не было). Проверьте, что хост запустил сервер (в его логе: «Host запущен: порт …»), IP из Radmin VPN (26.x.x.x) и правило брандмауэра «InternetCafeMP UDP {Config.DefaultPort.Value}» на хосте.");
         }
 
         // ------------------------------------------------------------------
