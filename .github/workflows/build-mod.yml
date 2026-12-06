@@ -67,18 +67,24 @@ jobs:
           New-Item -ItemType Directory -Force -Path Installer/dist | Out-Null
           Copy-Item -Path bin/Release/InternetCafeMP.dll, bin/Release/LiteNetLib.dll -Destination Installer/dist -Force
 
-          # Важно для Unity Mono: берём сборку LiteNetLib из lib/net471 (ссылается на mscorlib/System),
-          # а не lib/netstandard2.0 (нужен фасад netstandard.dll, которого может не оказаться в Managed/ игры).
-          # Именно net471-вариант скачивает и установщик (install.ps1). Ссылка InternetCafeMP.dll -> LiteNetLib 1.3.5.0
-          # одинакова для обоих вариантов, поэтому достаточно положить рядом «правильный» LiteNetLib.dll.
-          $liteLib = Join-Path $env:USERPROFILE '.nuget\packages\litenetlib\1.3.5\lib\net471\LiteNetLib.dll'
-          if (Test-Path $liteLib) {
-            Copy-Item $liteLib Installer/dist/LiteNetLib.dll -Force
-            Write-Host "LiteNetLib.dll: взят lib/net471 (для Unity Mono)"
-          } else {
-            Write-Warning "lib/net471/LiteNetLib.dll не найден в пакете — оставлен вариант, выбранный NuGet"
-            Get-ChildItem (Join-Path $env:USERPROFILE '.nuget\packages\litenetlib\1.3.5\lib') -Directory | ForEach-Object { Write-Host "  есть: $($_.Name)" }
+          # Важно для Unity Mono: из NuGet-пакета LiteNetLib берём «родной» для .NET Framework вариант
+          # (lib/net4xx — ссылается на mscorlib/System), а не lib/netstandard2.0 (нужен фасад netstandard.dll).
+          # Порядок перебора — ровно как в Installer/install.ps1 (Resolve-LiteNetLibDll), чтобы CI и установщик
+          # ставили один и тот же файл. Ссылка InternetCafeMP.dll -> LiteNetLib 1.3.5.0 одинакова для всех вариантов,
+          # поэтому достаточно положить рядом «правильный» LiteNetLib.dll.
+          $liteRoot = Join-Path $env:USERPROFILE '.nuget\packages\litenetlib\1.3.5\lib'
+          $preference = @('net472', 'net471', 'net47', 'net462', 'net461', 'net46', 'net452', 'net45', 'net40', 'netstandard2.0', 'netstandard1.1')
+          $liteLib = $null
+          foreach ($framework in $preference) {
+            $probe = Join-Path $liteRoot ('{0}\LiteNetLib.dll' -f $framework)
+            if (Test-Path -LiteralPath $probe -PathType Leaf) { $liteLib = $probe; Write-Host "LiteNetLib.dll: lib/$framework"; break }
           }
+          if ($liteLib) {
+            Copy-Item -LiteralPath $liteLib -Destination Installer/dist/LiteNetLib.dll -Force
+          } else {
+            Write-Warning "В пакете LiteNetLib не найдено lib/*/LiteNetLib.dll — оставлен вариант из bin/Release"
+          }
+
           # Контроль: в bin/Release не должно быть чужих сборок (иначе они попадут в игру и вызовут конфликты)
           $forbidden = Get-ChildItem bin/Release -File | Where-Object { $_.Name -match '^(0Harmony|BepInEx|UnityEngine|Assembly-CSharp)' }
           if ($forbidden) { $forbidden | ForEach-Object { Write-Warning "лишняя сборка: $($_.Name)" } }
