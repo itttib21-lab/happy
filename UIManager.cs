@@ -1028,7 +1028,7 @@ namespace InternetCafeMP
                 AppendLog($"Мир от хоста не получен за {WorldSnapshotWaitSeconds:0} с (WorldSnapshot). Проверьте лог хоста — там должна быть строка «[WorldSync] Host: WorldSnapshot → …». Играть можно и без этого: не будет только чужой мебели и состояния кафе.");
             }
 
-            if (PlayerSyncHandler.GameObjects.LocalPlayer == null)
+            if (GameObjects.LocalPlayer == null)
             {
                 if (_localPlayerMissingSince < 0f)
                 {
