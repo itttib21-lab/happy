@@ -95,9 +95,9 @@ jobs:
             git push
           }
 
-      # Диагностика: какие TFМ-папки лежат внутри NuGet-пакетов Unity (чтобы понимать раскладку ссылок).
+      # Диагностика: какие TFM-папки лежат внутри NuGet-пакетов Unity (чтобы понимать раскладку ссылок).
       - name: NuGet package layout diagnostics
-        if: always() && github.event_name == 'push'
+        if: failure() && github.event_name == 'push'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path ci-logs | Out-Null
@@ -111,10 +111,10 @@ jobs:
             } | Out-File ci-logs/nuget-layout.txt -Append -Encoding utf8
           } else { "папка пакетов не найдена" | Out-File ci-logs/nuget-layout.txt -Append -Encoding utf8 }
 
-      # Лог сборки коммитится в ветку всегда (и при ошибке): его можно прочитать через API/GitHub-интерфейс,
-      # даже если скачивание логов Actions недоступно.
-      - name: Publish build log to the branch (push only)
-        if: always() && github.event_name == 'push'
+      # Лог сборки коммитится в ветку ТОЛЬКО при ошибке: его можно прочитать прямо в репозитории,
+      # даже если скачивание логов Actions недоступно. При успехе ветка не засоряется.
+      - name: Publish build log to the branch (on failure, push only)
+        if: failure() && github.event_name == 'push'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path ci-logs | Out-Null
